@@ -1,0 +1,20 @@
+{
+  "name": "mac-inbox",
+  "version": "3.1.0",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --env-file=.env.dev --watch server.js",
+    "mock": "node dev/mock-waha.mjs",
+    "simulate": "node --env-file-if-exists=.env.dev dev/simulate.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "exceljs": "^4.4.0"
+  }
+}

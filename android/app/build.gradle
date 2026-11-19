@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Kunci tanda tangan rilis (opsional). Buat file keystore.properties di folder android/:
+//   storeFile=mac-inbox.jks
+//   storePassword=...
+//   keyAlias=mac-inbox
+//   keyPassword=...
+// Pakai kunci yang SAMA untuk setiap versi, supaya HP bisa memperbarui aplikasi tanpa hapus dulu.
+def keystoreFile = rootProject.file('keystore.properties')
+def keystore = new Properties()
+if (keystoreFile.exists()) keystore.load(new FileInputStream(keystoreFile))
+
+android {
+    namespace 'id.mac.inbox'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'id.mac.inbox'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+        buildConfigField 'String', 'DEFAULT_SERVER_URL', "\"${(project.findProperty('macServerUrl') ?: '').toString().trim()}\""
+    }
+
+    signingConfigs {
+        if (keystoreFile.exists()) {
+            release {
+                storeFile rootProject.file(keystore['storeFile'])
+                storePassword keystore['storePassword']
+                keyAlias keystore['keyAlias']
+                keyPassword keystore['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystoreFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = "MAC-Inbox-${variant.versionName}-${variant.buildType.name}.apk"
+        }
+    }
+}

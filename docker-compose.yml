@@ -1,0 +1,59 @@
+services:
+  waha:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    restart: unless-stopped
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=GOWS
+      - WAHA_API_KEY=${WAHA_API_KEY}
+      - WHATSAPP_START_SESSION=default
+      - WHATSAPP_HOOK_URL=http://app:8080/webhook/waha?token=${WEBHOOK_TOKEN}
+      - WHATSAPP_HOOK_EVENTS=message.any,session.status
+      - WAHA_BASE_URL=http://waha:3000
+      - WAHA_MEDIA_STORAGE=LOCAL
+      - WHATSAPP_FILES_FOLDER=/app/.media
+      - WHATSAPP_FILES_LIFETIME=0
+      - WAHA_PRINT_QR=False
+      - TZ=Asia/Jakarta
+    volumes:
+      - ./waha/sessions:/app/.sessions
+      - ./waha/media:/app/.media
+    # Tidak dibuka ke internet. Hanya aplikasi yang bicara dengan WAHA.
+
+  app:
+    build: ./app
+    restart: unless-stopped
+    environment:
+      - WAHA_URL=http://waha:3000
+      - WAHA_API_KEY=${WAHA_API_KEY}
+      - WEBHOOK_TOKEN=${WEBHOOK_TOKEN}
+      - APP_SECRET=${APP_SECRET}
+      - SUPERADMIN=${SUPERADMIN:-}
+      - USERS=${USERS:-}
+      - BLAST_PER_HOUR=${BLAST_PER_HOUR:-10}
+      - BLAST_HOURS=${BLAST_HOURS:-8-20}
+      - BLAST_COOLDOWN_DAYS=${BLAST_COOLDOWN_DAYS:-7}
+      - DB_PATH=/data/inbox.db
+      - COOKIE_SECURE=1
+    volumes:
+      - ./data:/data
+    depends_on:
+      - waha
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  caddy_data:
+  caddy_config:

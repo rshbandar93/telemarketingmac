@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Hanya tema terang. Tidak ada values-night, jadi mode gelap HP tidak berpengaruh. -->
+    <style name="Theme.MACInbox" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#1C2A55</item>
+        <item name="android:colorAccent">#1C2A55</item>
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">@android:color/white</item>
+        <item name="android:navigationBarColor">@android:color/white</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

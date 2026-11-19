@@ -1,0 +1,77 @@
+# MAC Inbox — Customer Service & Telemarketing untuk WhatsApp Business
+
+Aplikasi inbox bersama untuk satu nomor WhatsApp Business (lewat WAHA, login scan QR), dipakai beberapa CS sekaligus. Dibranding MAC, dengan nama dan logo klinik yang bisa diatur, sehingga bisa dipasang untuk banyak klinik (satu instalasi per klinik).
+
+Panduan lain: **DEPLOY.md** (pasang di Mac atau VPS) · **DEVELOP.md** (mengubah kode di laptop).
+
+## Modul
+
+| Modul | Isi |
+| --- | --- |
+| Inbox & tiket | Tab Belum diambil, Tiket saya, Lewat SLA, Semua. Ambil tiket (terkunci ke satu CS), alihkan, lepas. Cari & filter label, cabang, CS |
+| Nomor WhatsApp | Disimpan otomatis dari percakapan, tampil di daftar, profil, reminder, dan Excel. Nomor yang sama dari ID `@lid` digabung ke kontak yang sudah ada |
+| Profil pelanggan | Nama, cabang, sumber, kode iklan, tahap funnel, status tiket, booking, treatment (jenis, tanggal, dokter/terapis), catatan, opt-out blast |
+| Label + sinkron WA Business | 8 label status (Lead Baru … Selesai) + label topik. Dibuat, diubah, dihapus, dan dipasang ke chat otomatis tersinkron ke WhatsApp Business (satu arah: aplikasi → WA) |
+| Notifikasi | Suara saat chat baru (sekali per pesan), banner dan angka di tab browser selama masih ada chat belum ditangani, opsi ulang tiap 2 menit, bisa dimatikan |
+| Monitoring SLA | Timer sejak pesan terakhir pelanggan. Normal ≤ SLA (default 5 menit), Peringatan > SLA, Prioritas > 15 menit, Kritis > 30 menit. Tab "Lewat SLA" untuk supervisor |
+| Perlu Di-reminder | Hari ini / Terlambat / Mendatang / Selesai, lingkup Saya atau Tim. Tombol Hubungi (template terisi di kolom balasan), Selesai (dengan hasil & catatan), Tunda, Jadwal ulang, Batalkan |
+| Reminder otomatis | Pelanggan belum membalas: 1, 3, 6, 30 jam (berhenti saat pelanggan membalas). Setelah treatment: H+1, H+7, H+30 pukul 09.00. Semua berupa tugas CS, tidak ada pesan yang terkirim sendiri |
+| Dashboard | Chat masuk, sudah/belum direspons, rata-rata respons, lewat SLA, reminder hari ini & terlambat, berhasil dihubungi, booking dari follow-up, konversi chat → booking, performa per CS, funnel, per cabang, sumber, label, alasan berhenti |
+| Laporan Excel | .xlsx dengan logo MAC: nama, nomor WA, cabang, CS, label, status tiket, tanggal chat, respons pertama, reminder berikutnya, booking, treatment, catatan follow-up, dll. |
+| Pengguna & role | Tambah, ubah, hapus pengguna. Buat dan ubah role dengan 12 hak akses. Role bawaan: Super Admin, Admin, Supervisor, Customer Service, Telemarketing, Viewer |
+| Riwayat aktivitas | Audit trail: login, balas chat, label, status tiket, data pelanggan, reminder, unduh laporan, pengguna & role, pengaturan |
+| Blast | Maksimal 10 pesan/jam, jam 08.00–20.00, hanya ke kontak yang pernah chat, opt-out STOP |
+| Pengaturan | Nama & logo klinik, cabang, label, SLA & target KPI, template reminder, koneksi WA (QR) |
+
+## Hak akses
+
+| Hak akses | Super Admin | Admin | Supervisor | CS | Telemarketing | Viewer |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: |
+| Melihat percakapan | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Membalas chat & ambil tiket | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| Mengubah label | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| Membuat & mengelola reminder | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| Mengelola tiket CS lain | ✓ | ✓ | ✓ | | | |
+| Memantau tim (reminder tim, SLA) | ✓ | ✓ | ✓ | | | |
+| Melihat dashboard | ✓ | ✓ | ✓ | | | ✓ |
+| Mengunduh laporan | ✓ | ✓ | ✓ | | | |
+| Blast | ✓ | ✓ | | | | |
+| Pengaturan | ✓ | ✓ | | | | |
+| Mengelola pengguna & role | ✓ | ✓ | | | | |
+| Melihat riwayat aktivitas | ✓ | ✓ | ✓ | | | |
+
+Semua role kecuali Super Admin bisa diubah dari halaman Pengguna & Role. Hanya Super Admin yang bisa membuat atau mengubah akun Super Admin, dan harus selalu ada minimal satu Super Admin aktif. Pengguna yang dihapus dinonaktifkan supaya riwayat tiket dan KPI tetap utuh, dan tiket aktifnya kembali ke "Belum diambil".
+
+## Pemasangan
+
+Lihat **DEPLOY.md**. Ringkasnya:
+
+- Di Mac: `bash start-local.sh`
+- Di VPS: `bash deploy-from-mac.sh root@IP_VPS`
+
+Pemasangan pertama hanya menanyakan akun Super Admin. Setelah login, tambahkan cabang, CS, dan supervisor dari menu aplikasi.
+
+**Upgrade dari versi sebelumnya:** jalankan script yang sama. Akun di baris `USERS` lama otomatis dipindah ke database (admin pertama → Super Admin, admin lain → Admin, cs → Customer Service), lalu baris itu tidak dipakai lagi. Data chat, label, dan KPI lama tetap ada.
+
+## Aplikasi Android (v3.1)
+
+CS dan Telemarketing bisa memakai aplikasi Android supaya tidak perlu membuka browser dan **notifikasi lead tetap masuk walau aplikasi ditutup**. Notifikasi tidak bisa dimatikan dari aplikasi. Cara build dan pasang ada di [ANDROID.md](ANDROID.md).
+
+## Catatan penting
+
+- **Koneksi tidak resmi.** WAHA memakai jalur WhatsApp Web. Utamakan untuk membalas chat masuk, dan jangan menaikkan batas blast.
+- **Sinkron label** bersifat satu arah. Label yang diubah langsung di HP tidak ikut masuk ke aplikasi. Kalau status sinkron gagal (WA terputus), klik "Sinkron ulang" di Pengaturan.
+- **Nomor WhatsApp**: WhatsApp kadang memberi ID `@lid` alih-alih nomor. Aplikasi mencoba mengambil nomor aslinya dari data pesan atau dari WAHA. Kalau tetap tidak didapat, chat tetap bisa dibalas dan tampil sebagai "ID WA".
+- **Privasi**: jangan mencatat keluhan medis atau foto di kolom catatan. Batasi akses dengan role yang sesuai.
+
+## Cek pertama kali dengan WhatsApp sungguhan
+
+| Cek | Cara |
+| --- | --- |
+| Chat masuk muncul dan nomornya terbaca | Kirim "Halo #TES01" dari nomor lain |
+| Label muncul di WhatsApp Business HP | Pasang label di aplikasi, lalu lihat chat tersebut di HP |
+| Suara notifikasi berbunyi | Klik sekali di halaman dulu (aturan browser), lalu kirim chat baru |
+| Balasan tidak dobel | Ambil tiket, kirim balasan, cek percakapan |
+| Reminder 1 jam muncul | Balas pelanggan tes, jangan dibalas balik, cek "Perlu Di-reminder" setelah 1 jam |
+
+Kalau ada yang tidak sesuai, kirim potongan `docker compose logs app waha`.

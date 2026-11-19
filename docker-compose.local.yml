@@ -1,0 +1,47 @@
+# Menjalankan inbox-wa di Mac sebagai "server" (butuh Docker Desktop).
+# Aplikasi terbuka di http://localhost:8080 dan bisa diakses perangkat lain di Wi-Fi yang sama.
+services:
+  waha:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    restart: unless-stopped
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=GOWS
+      - WAHA_API_KEY=${WAHA_API_KEY}
+      - WHATSAPP_START_SESSION=default
+      - WHATSAPP_HOOK_URL=http://app:8080/webhook/waha?token=${WEBHOOK_TOKEN}
+      - WHATSAPP_HOOK_EVENTS=message.any,session.status
+      - WAHA_BASE_URL=http://waha:3000
+      - WAHA_MEDIA_STORAGE=LOCAL
+      - WHATSAPP_FILES_FOLDER=/app/.media
+      - WHATSAPP_FILES_LIFETIME=0
+      - TZ=Asia/Jakarta
+    volumes:
+      - waha_sessions:/app/.sessions
+      - waha_media:/app/.media
+
+  app:
+    build: ./app
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - WAHA_URL=http://waha:3000
+      - WAHA_API_KEY=${WAHA_API_KEY}
+      - WEBHOOK_TOKEN=${WEBHOOK_TOKEN}
+      - APP_SECRET=${APP_SECRET}
+      - SUPERADMIN=${SUPERADMIN:-}
+      - USERS=${USERS:-}
+      - DB_PATH=/data/inbox.db
+      - COOKIE_SECURE=0
+      - BLAST_PER_HOUR=${BLAST_PER_HOUR:-10}
+      - BLAST_HOURS=${BLAST_HOURS:-8-20}
+      - BLAST_COOLDOWN_DAYS=${BLAST_COOLDOWN_DAYS:-7}
+    volumes:
+      - inbox_data:/data
+    depends_on:
+      - waha
+
+volumes:
+  inbox_data:
+  waha_sessions:
+  waha_media:

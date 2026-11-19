@@ -1,0 +1,31 @@
+# Membangun APK MAC Inbox otomatis di GitHub (tanpa Android Studio).
+# Cara pakai: GitHub repo > Actions > "Build APK Android" > Run workflow.
+# Isi alamat server di Settings > Secrets and variables > Actions > Variables: MAC_SERVER_URL
+name: Build APK Android
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['android/**']
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug -PmacServerUrl="${{ vars.MAC_SERVER_URL }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MAC-Inbox-apk
+          path: android/app/build/outputs/apk/debug/*.apk

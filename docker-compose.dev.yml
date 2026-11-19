@@ -1,0 +1,23 @@
+# WAHA sungguhan untuk development di Mac (butuh Docker Desktop).
+# Aplikasi dijalankan langsung dengan `npm run dev`, WAHA di container ini.
+# Pakai nomor WhatsApp cadangan, bukan nomor utama klinik.
+services:
+  waha:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=GOWS
+      - WAHA_API_KEY=dev-key-ganti
+      - WHATSAPP_START_SESSION=default
+      - WHATSAPP_HOOK_URL=http://host.docker.internal:8080/webhook/waha?token=dev
+      - WHATSAPP_HOOK_EVENTS=message.any,session.status
+      - WAHA_BASE_URL=http://localhost:3000
+      - WAHA_MEDIA_STORAGE=LOCAL
+      - WHATSAPP_FILES_FOLDER=/app/.media
+      - WHATSAPP_FILES_LIFETIME=0
+      - TZ=Asia/Jakarta
+    volumes:
+      - ./waha-dev/sessions:/app/.sessions
+      - ./waha-dev/media:/app/.media
