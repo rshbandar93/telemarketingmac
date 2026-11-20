@@ -36,6 +36,15 @@ services:
       - BLAST_PER_HOUR=${BLAST_PER_HOUR:-10}
       - BLAST_HOURS=${BLAST_HOURS:-8-20}
       - BLAST_COOLDOWN_DAYS=${BLAST_COOLDOWN_DAYS:-7}
+      # Kanal Instagram DM & Threads (opsional, lihat CHANNELS.md)
+      - META_VERIFY_TOKEN=${META_VERIFY_TOKEN:-}
+      - IG_APP_SECRET=${IG_APP_SECRET:-}
+      - IG_ACCESS_TOKEN=${IG_ACCESS_TOKEN:-}
+      - IG_USER_ID=${IG_USER_ID:-me}
+      - IG_API_VERSION=${IG_API_VERSION:-v23.0}
+      - THREADS_APP_SECRET=${THREADS_APP_SECRET:-}
+      - THREADS_ACCESS_TOKEN=${THREADS_ACCESS_TOKEN:-}
+      - THREADS_USERNAME=${THREADS_USERNAME:-}
     volumes:
       - inbox_data:/data
     depends_on:

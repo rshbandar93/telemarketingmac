@@ -182,6 +182,9 @@ public class NotifyService extends Service {
             String chatId = d.optString("chatId", null);
             String name = d.optString("name", "Pelanggan");
             String text = d.optString("text", "Pesan baru");
+            // Kanal: WhatsApp tanpa awalan, Instagram dan Threads diberi tanda.
+            String ch = d.optString("channel", "wa");
+            String via = "ig".equals(ch) ? "IG · " : "th".equals(ch) ? "Threads · " : "";
             int id = chatId == null ? (int) System.currentTimeMillis() : 1000 + (chatId.hashCode() & 0x3fffffff);
             switch (type) {
                 case "hello": {
@@ -196,13 +199,13 @@ public class NotifyService extends Service {
                     break;
                 }
                 case "lead":
-                    Notifier.show(this, id, (d.optBoolean("isNew") ? "Lead baru · " : "Chat belum diambil · ") + name, text, chatId);
+                    Notifier.show(this, id, (d.optBoolean("isNew") ? "Lead baru · " : "Chat belum diambil · ") + via + name, text, chatId);
                     break;
                 case "message":
-                    Notifier.show(this, id, "Pesan baru · " + name, text, chatId);
+                    Notifier.show(this, id, "Pesan baru · " + via + name, text, chatId);
                     break;
                 case "transfer":
-                    Notifier.show(this, id, "Tiket dialihkan ke Anda · " + name, text, chatId);
+                    Notifier.show(this, id, "Tiket dialihkan ke Anda · " + via + name, text, chatId);
                     break;
                 default:
                     break;

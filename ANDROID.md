@@ -101,6 +101,7 @@ Panduan per merek yang lebih lengkap: https://dontkillmyapp.com
 | HP baru tersambung lagi dan ada lead menunggu | Semua CS & Telemarketing | **N lead belum diambil** |
 | Akun dinonaktifkan Admin | HP akun tersebut | **Masuk lagi ke MAC Inbox** |
 
+- Chat dari Instagram dan Threads diberi awalan, misalnya **Lead baru · IG · Nama** atau **Pesan baru · Threads · @akun** (aplikasi versi 1.1).
 - Ketuk notifikasi: aplikasi langsung membuka chat tersebut.
 - **Di layar kunci, isi chat disembunyikan.** Yang tampil hanya "Ada chat baru" (melindungi data pasien).
 - Pesan yang terkirim dua kali dari WhatsApp tidak membunyikan HP dua kali.

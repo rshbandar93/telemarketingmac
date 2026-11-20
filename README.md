@@ -57,6 +57,12 @@ Pemasangan pertama hanya menanyakan akun Super Admin. Setelah login, tambahkan c
 
 CS dan Telemarketing bisa memakai aplikasi Android supaya tidak perlu membuka browser dan **notifikasi lead tetap masuk walau aplikasi ditutup**. Notifikasi tidak bisa dimatikan dari aplikasi. Cara build dan pasang ada di [ANDROID.md](ANDROID.md).
 
+## Instagram DM, Threads, dan suhu lead (v3.2)
+
+- **Satu inbox untuk tiga kanal:** WhatsApp, Instagram DM, dan Threads (balasan & mention publik). Setiap chat diberi penanda WA / IG / Threads, dan bisa difilter per kanal.
+- **Suhu lead Cold / Warm / Hot** dihitung otomatis dari aktivitas chat, dan CS bisa mengoreksi di profil pelanggan. Dashboard punya **Funnel suhu lead** (semua lead → pernah warm → pernah hot → booking → datang) dan tabel **Per kanal**. Excel mendapat kolom Kanal dan Suhu lead.
+- Cara menghubungkan akun Meta ada di [CHANNELS.md](CHANNELS.md). Tanpa pengaturan itu, aplikasi tetap berjalan seperti biasa dengan WhatsApp saja.
+
 ## Catatan penting
 
 - **Koneksi tidak resmi.** WAHA memakai jalur WhatsApp Web. Utamakan untuk membalas chat masuk, dan jangan menaikkan batas blast.

@@ -152,6 +152,22 @@
   .frow { display: grid; grid-template-columns: 120px 1fr 90px; gap: 10px; align-items: center; font-size: 13px; }
   .fbar { height: 22px; background: var(--navy); border-radius: 4px; min-width: 2px; }
   .twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  /* Kanal & suhu lead */
+  .badge.ch.wa { background: #dcfce7; color: #15803d; } .badge.ch.ig { background: #fce7f3; color: #be185d; } .badge.ch.th { background: #1f2937; color: #fff; }
+  .badge.temp.cold { background: #e0f2fe; color: #0369a1; } .badge.temp.warm { background: #ffedd5; color: #c2410c; } .badge.temp.hot { background: #fee2e2; color: #b91c1c; font-weight: 600; }
+  .msg .ctx { font-size: 11px; color: var(--muted); margin-bottom: 3px; } .msg .ctx a { color: inherit; }
+  .msg.failed { box-shadow: 0 0 0 1px #ef4444; }
+  .pubnote { grid-column: 1 / -1; font-size: 12px; border-radius: 6px; padding: 6px 10px; background: #fff7ed; color: #9a3412; }
+  .pubnote.public { background: #fee2e2; color: #991b1b; }
+  .tfunnel { display: grid; gap: 4px; }
+  .tf-row { display: grid; grid-template-columns: 130px 1fr 92px; gap: 10px; align-items: center; font-size: 13px; }
+  .tf-bar { height: 30px; border-radius: 6px; margin: 0 auto; min-width: 6px; }
+  .tf-bar.cold { background: #60a5fa; } .tf-bar.warm { background: #fb923c; } .tf-bar.hot { background: #ef4444; } .tf-bar.booking { background: #22c55e; } .tf-bar.came { background: #8b5cf6; }
+  .tf-step { font-size: 11px; color: var(--muted); text-align: center; grid-column: 2; }
+  .tempnow { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tempnow .badge { font-size: 13px; padding: 4px 10px; }
+  .chrow { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; font-size: 13px; align-items: center; }
+  .chrow code { font-size: 12px; background: #f3f4f6; padding: 2px 6px; border-radius: 4px; word-break: break-all; }
   .toolbar { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
   .toolbar label { font-size: 12px; color: var(--muted); display: grid; gap: 3px; }
   .toolbar input, .toolbar select { width: auto; }
@@ -261,9 +277,11 @@
           <button data-filter="all">Semua</button>
         </div>
         <div class="filters">
-          <input id="search" placeholder="Cari nama, nomor WA, kode iklan, catatan">
+          <input id="search" placeholder="Cari nama, nomor, @akun, kode iklan, catatan">
           <select id="labelFilter"></select>
           <select id="branchFilter"></select>
+          <select id="tempFilter"><option value="">Semua suhu</option><option value="hot">Hot</option><option value="warm">Warm</option><option value="cold">Cold</option></select>
+          <select id="channelFilter" class="hidden"><option value="">Semua kanal</option><option value="wa">WhatsApp</option><option value="ig">Instagram</option><option value="th">Threads</option></select>
           <select id="agentFilter" class="hidden" style="grid-column: 1 / -1"></select>
         </div>
         <div id="chats"></div>
@@ -284,6 +302,7 @@
         <div id="msgs" class="hidden"></div>
         <div class="notice hidden" id="lockNotice"></div>
         <form id="composer" class="hidden">
+          <div class="pubnote hidden" id="pubNote"></div>
           <textarea id="text" placeholder="Tulis balasan… (Enter kirim, Shift+Enter baris baru)"></textarea>
           <div class="side2">
             <select id="quickSel"><option value="">Balasan cepat…</option></select>
@@ -302,11 +321,12 @@
           <label>Label <div id="fLabels"></div></label>
           <div class="grid2">
             <label>Nama <input id="fName"></label>
-            <label>Nomor WhatsApp <input id="fPhone" disabled></label>
+            <label>Nomor / akun <input id="fPhone" disabled></label>
             <label>Cabang <select id="fBranch"></select></label>
             <label>Sumber <select id="fSource"></select></label>
             <label>Kode iklan <input id="fAd"></label>
             <label>Tahap funnel <select id="fStage"></select></label>
+            <label>Suhu lead <select id="fTemp"></select></label>
             <label>Status tiket <select id="fStatus"></select></label>
             <label>Alasan berhenti <select id="fReason"></select></label>
           </div>
@@ -382,7 +402,12 @@
         <div class="kpis" id="kpis"></div>
         <div class="card"><h3>Performa per CS</h3><div class="stat" id="targetsInfo"></div><div class="tablewrap"><table class="grid" id="csTable"></table></div></div>
         <div class="twocol">
-          <div class="card"><h3>Funnel</h3><div class="funnel" id="funnel"></div></div>
+          <div class="card"><h3>Funnel suhu lead</h3><div class="stat">Suhu tertinggi yang pernah dicapai lead yang masuk di periode ini.</div><div class="tfunnel" id="tempFunnel"></div></div>
+          <div class="card"><h3>Suhu lead aktif sekarang</h3><div class="stat">Lead periode ini yang masih aktif dan belum booking.</div><div class="tempnow" id="tempNow"></div>
+            <h3 style="margin-top:8px">Per kanal</h3><div class="tablewrap"><table class="grid" id="channelTable"></table></div></div>
+        </div>
+        <div class="twocol">
+          <div class="card"><h3>Funnel tahap</h3><div class="funnel" id="funnel"></div></div>
           <div class="card"><h3>Per cabang</h3><div class="tablewrap"><table class="grid" id="branchTable"></table></div></div>
         </div>
         <div class="twocol">
@@ -492,6 +517,11 @@
           <h2>Koneksi WhatsApp</h2>
           <div class="row"><span class="dot" id="sWaDot"></span><span id="sWaText"></span><span class="spacer"></span><button id="sWaOpen">Buka QR / sambungkan ulang</button></div>
         </div>
+        <div class="card">
+          <h2>Kanal Instagram & Threads</h2>
+          <div class="stat">Diatur lewat file .env server oleh DevOps (lihat CHANNELS.md). Halaman ini menampilkan status dan alamat webhook untuk didaftarkan di Meta App Dashboard.</div>
+          <div id="channelBox" style="display:grid; gap:14px"></div>
+        </div>
       </div>
     </main>
 
@@ -568,8 +598,14 @@ const fmtDT = (ms) => (ms ? `${fmtDay(ms)} ${fmtTime(ms)}` : '–');
 const isoDay = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(ms);
 const shortWhen = (ms) => (!ms ? '' : fmtDay(ms) === fmtDay(Date.now()) ? fmtTime(ms) : fmtDay(ms));
 const nowS = () => Date.now() + state.clockOffset;
-const displayName = (c) => c.name || (c.phone ? '+' + c.phone : c.chat_id.split('@')[0]);
-const phoneText = (c) => (c.phone ? '+' + c.phone : c.chat_id.split('@')[0] + ' (ID WA)');
+const CH_SHORT = { wa: 'WA', ig: 'IG', th: 'Threads' };
+const chOf = (c) => c.channel || 'wa';
+const displayName = (c) => c.name || (c.handle ? '@' + c.handle : c.phone ? '+' + c.phone : chOf(c) === 'wa' ? c.chat_id.split('@')[0] : 'Pelanggan ' + CH_SHORT[chOf(c)]);
+const phoneText = (c) => (c.phone ? '+' + c.phone : chOf(c) !== 'wa' ? `${c.handle ? '@' + c.handle + ' · ' : ''}${state.meta?.channels?.[chOf(c)] || ''}` : c.chat_id.split('@')[0] + ' (ID WA)');
+const chBadge = (c) => el('span', { class: `badge ch ${chOf(c)}`, title: state.meta?.channels?.[chOf(c)] || '' }, CH_SHORT[chOf(c)]);
+const tempBadge = (c) => el('span', { class: `badge temp ${c.temp || 'cold'}`, title: c.temp_manual ? 'Dikoreksi CS' : 'Otomatis dari aktivitas chat' },
+  (state.meta?.temps?.[c.temp] || 'Cold') + (c.temp_manual ? ' ✎' : ''));
+const socialOn = () => !!(state.meta?.channelReady?.ig || state.meta?.channelReady?.th);
 // datetime-local dalam WIB
 const toLocalInput = (ms) => { const d = new Date(ms + 7 * 3600000); return d.toISOString().slice(0, 16); };
 const fromLocalInput = (v) => (v ? `${v}:00+07:00` : null);
@@ -715,10 +751,12 @@ function setFilter(f) {
 }
 let searchTimer;
 $('search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadChats, 250); };
-['labelFilter', 'branchFilter', 'agentFilter'].forEach((id) => $(id).onchange = loadChats);
+['labelFilter', 'branchFilter', 'agentFilter', 'tempFilter', 'channelFilter'].forEach((id) => $(id).onchange = loadChats);
 
 async function loadChats() {
-  const qs = new URLSearchParams({ filter: state.filter, q: $('search').value, label: $('labelFilter').value, branch: $('branchFilter').value, agent: $('agentFilter').value });
+  const qs = new URLSearchParams({ filter: state.filter, q: $('search').value, label: $('labelFilter').value, branch: $('branchFilter').value, agent: $('agentFilter').value,
+    temp: $('tempFilter').value, channel: $('channelFilter').value });
+  $('channelFilter').classList.toggle('hidden', !socialOn());
   const { chats, counts, serverNow } = await api(`/api/chats?${qs}`);
   state.clockOffset = serverNow - Date.now();
   $('cUn').textContent = counts.unassigned ? `(${counts.unassigned})` : '';
@@ -728,7 +766,8 @@ async function loadChats() {
   box.innerHTML = '';
   if (!chats.length) box.append(el('div', { class: 'empty' }, { unassigned: 'Semua tiket sudah diambil.', sla: 'Tidak ada tiket yang lewat SLA.' }[state.filter] || 'Belum ada chat.'));
   for (const c of chats) {
-    const chips = [slaPill(c)];
+    const chips = [slaPill(c), tempBadge(c)];
+    if (socialOn() || chOf(c) !== 'wa') chips.splice(1, 0, chBadge(c));
     if (c.unread && (c.assigned_to === state.me || !c.assigned_to)) chips.push(el('span', { class: 'badge unread' }, String(c.unread)));
     if (c.assigned_to && c.assigned_to !== state.me) chips.push(el('span', { class: 'badge owner' }, c.assigned_to));
     if (c.status !== 'Aktif') chips.push(el('span', { class: 'badge' }, c.status));
@@ -779,6 +818,16 @@ async function loadConversation(scroll) {
   fillSelect($('transferSel'), targets.map((a) => [a, a]), mine ? 'Alihkan ke…' : 'Serahkan ke…');
   $('transferSel').value = '';
   $('composer').classList.toggle('hidden', !mine);
+  const ch = chOf(c);
+  const sinceIn = nowS() - (c.last_in_at || 0);
+  let note = '', cls = 'pubnote', block = false;
+  if (ch === 'th') { note = 'Balasan Threads tampil PUBLIK di bawah komentar pelanggan. Jangan tulis harga khusus, nomor HP, atau info pasien. Ajak lanjut lewat DM Instagram atau WhatsApp. Maks 500 karakter, terbit sekitar 30 detik.'; cls += ' public'; }
+  else if (ch === 'ig' && sinceIn > 7 * 86400000) { note = 'Lewat 7 hari sejak pesan terakhir pelanggan. Instagram tidak mengizinkan balasan. Tunggu pelanggan menghubungi lagi, atau hubungi lewat WhatsApp kalau ada nomornya.'; block = true; }
+  else if (ch === 'ig' && sinceIn > 24 * 3600000) note = 'Lewat 24 jam sejak pesan terakhir pelanggan. Balasan dikirim dengan tag Human Agent (berlaku sampai 7 hari). Maks 1.000 karakter.';
+  $('pubNote').textContent = note; $('pubNote').className = cls + (note ? '' : ' hidden');
+  $('text').maxLength = ch === 'th' ? 500 : ch === 'ig' ? 1000 : 4000;
+  $('text').disabled = block; $('sendBtn').disabled = block;
+  $('text').placeholder = ch === 'th' ? 'Tulis balasan publik di Threads…' : ch === 'ig' ? 'Tulis balasan DM Instagram… (Enter kirim)' : 'Tulis balasan… (Enter kirim, Shift+Enter baris baru)';
   $('lockNotice').classList.toggle('hidden', mine);
   $('lockNotice').textContent = c.assigned_to ? `Tiket ini dipegang ${c.assigned_to}. ${manage ? 'Anda bisa mengubah data, label, dan menyerahkan tiket.' : 'Anda hanya bisa membaca.'}`
     : can('reply') ? 'Klik "Ambil tiket" untuk mulai membalas.' : 'Tiket belum diambil CS.';
@@ -792,9 +841,16 @@ async function loadConversation(scroll) {
     const d = fmtDay(m.ts);
     if (d !== lastDay) { box.append(el('div', { class: 'day' }, d)); lastDay = d; }
     const media = m.has_media ? (m.media_url && (m.media_type || '').startsWith('image/') ? el('img', { src: `/api/media/${encodeURIComponent(m.id)}`, alt: 'gambar' })
+      : (chOf(c) !== 'wa' && m.media_type === 'image' && m.media_url) ? el('img', { src: `/api/media/${encodeURIComponent(m.id)}`, alt: 'gambar' })
       : el('div', { class: 'stat' }, m.media_url ? el('a', { href: `/api/media/${encodeURIComponent(m.id)}`, target: '_blank' }, '📎 Buka lampiran') : '📎 Lampiran (buka di HP)')) : null;
-    box.append(el('div', { class: 'msg' + (m.from_me ? ' me' : '') + (m.sent_by === 'Blast' ? ' blast' : '') }, media, m.body || '',
-      el('div', { class: 'meta' }, (m.from_me ? (m.sent_by || 'HP') + ' · ' : '') + fmtTime(m.ts))));
+    let ctx = null;
+    try { ctx = m.context ? JSON.parse(m.context) : null; } catch { ctx = null; }
+    const ctxText = ctx && { reply: 'Balasan publik di post Threads', mention: 'Mention di Threads', public_reply: 'Balasan publik', story_reply: 'Membalas story Instagram' }[ctx.kind];
+    const ctxEl = ctxText ? el('div', { class: 'ctx' }, ctxText, ctx.url ? [' · ', el('a', { href: ctx.url, target: '_blank', rel: 'noopener' }, 'lihat')] : null) : null;
+    const st = m.status === 'sending' ? ' · menerbitkan…' : m.status === 'failed' ? ' · GAGAL terkirim' : '';
+    const viaHp = chOf(c) === 'wa' ? 'HP' : chOf(c) === 'ig' ? 'Aplikasi IG' : 'Threads';
+    box.append(el('div', { class: 'msg' + (m.from_me ? ' me' : '') + (m.sent_by === 'Blast' ? ' blast' : '') + (m.status === 'failed' ? ' failed' : '') }, ctxEl, media, m.body || '',
+      el('div', { class: 'meta' }, (m.from_me ? (m.sent_by || viaHp) + ' · ' : '') + fmtTime(m.ts) + st)));
   }
   if (scroll || nearBottom) box.scrollTop = box.scrollHeight;
   fillDetail(c, manage);
@@ -815,7 +871,8 @@ $('composer').addEventListener('submit', async (e) => {
   if (!text) return;
   $('sendBtn').disabled = true;
   try {
-    await api(`/api/chats/${encodeURIComponent(state.current)}/send`, { method: 'POST', body: { text, reminderId: $('text').dataset.reminderId || null } });
+    const r = await api(`/api/chats/${encodeURIComponent(state.current)}/send`, { method: 'POST', body: { text, reminderId: $('text').dataset.reminderId || null } });
+    if (r.pending) toast('Balasan Threads sedang diterbitkan (± 30 detik)');
     const remId = $('text').dataset.reminderId;
     $('text').value = ''; $('text').dataset.reminderId = '';
     await loadConversation(true);
@@ -846,11 +903,14 @@ function fillDetail(c, manage) {
   const set = (id, v) => { $(id).value = v ?? ''; };
   set('fName', c.name); set('fPhone', phoneText(c)); set('fBranch', c.branch_id); set('fSource', c.source); set('fAd', c.ad_code);
   set('fStage', String(c.stage)); set('fStatus', c.status); set('fReason', c.stop_reason);
+  fillSelect($('fTemp'), [['auto', `Otomatis (${c.temp_manual ? 'hitung ulang' : state.meta.temps[c.temp] || 'Cold'})`], ['cold', 'Cold'], ['warm', 'Warm'], ['hot', 'Hot']]);
+  $('fTemp').value = c.temp_manual ? c.temp : 'auto'; state.tempInitial = $('fTemp').value;
   set('fBookStatus', c.booking_status); set('fBookDate', c.booking_date); set('fTreatStatus', c.treatment_status);
   set('fTreatDate', c.treatment_date); set('fTreatType', c.treatment_type); set('fTherapist', c.therapist); set('fNotes', c.notes);
   $('fOptOut').checked = !!c.opted_out;
-  for (const id of ['fName', 'fBranch', 'fSource', 'fAd', 'fStage', 'fStatus', 'fReason', 'fBookStatus', 'fBookDate', 'fTreatStatus', 'fTreatDate', 'fTreatType', 'fTherapist', 'fNotes', 'fOptOut', 'saveBtn']) $(id).disabled = !manage;
+  for (const id of ['fName', 'fTemp', 'fBranch', 'fSource', 'fAd', 'fStage', 'fStatus', 'fReason', 'fBookStatus', 'fBookDate', 'fTreatStatus', 'fTreatDate', 'fTreatType', 'fTherapist', 'fNotes', 'fOptOut', 'saveBtn']) $(id).disabled = !manage;
   const stats = [];
+  stats.push(`Suhu: ${state.meta.temps[c.temp] || 'Cold'} (${c.temp_manual ? 'dikoreksi CS' : 'otomatis'})`);
   if (c.first_in_at) stats.push(`Chat masuk: ${fmtDT(c.first_in_at)}`);
   if (c.first_reply_at && c.first_in_at) stats.push(`Respons pertama: ${Math.max(0, Math.round((c.first_reply_at - c.first_in_at) / 60000))} menit${c.first_reply_by ? ' oleh ' + c.first_reply_by : ''}`);
   if (c.next_reminder_at) stats.push(`Reminder berikutnya: ${fmtDT(c.next_reminder_at)}`);
@@ -867,6 +927,7 @@ $('saveBtn').onclick = async () => {
       booking_status: $('fBookStatus').value, booking_date: $('fBookDate').value, treatment_status: $('fTreatStatus').value,
       treatment_date: $('fTreatDate').value, treatment_type: $('fTreatType').value, therapist: $('fTherapist').value,
       notes: $('fNotes').value, opted_out: $('fOptOut').checked,
+      ...($('fTemp').value !== state.tempInitial ? { temp: $('fTemp').value } : {}),
     } });
     $('detailErr').innerHTML = '<span class="ok">Tersimpan.</span>';
     loadConversation(); loadChats();
@@ -1003,6 +1064,21 @@ async function loadDashboard() {
     $('funnel').append(el('div', { class: 'frow' }, el('span', {}, name), el('div', {}, el('div', { class: 'fbar', style: `width:${pct}%` })), el('span', { class: 'stat' }, `${n} (${pct}%)`)));
   }
   const conv = (a, b) => fmtPct(a ? Math.round((b / a) * 1000) / 10 : null);
+  // Funnel suhu: lebar batang sebanding dengan jumlah lead tahap pertama.
+  const tf = d.tempFunnel || [];
+  const top = tf[0]?.n || 0;
+  $('tempFunnel').innerHTML = '';
+  tf.forEach((st, i) => {
+    if (i > 0) $('tempFunnel').append(el('div', { class: 'tf-row' }, el('span'), el('div', { class: 'tf-step' }, `↓ ${tf[i - 1].n ? Math.round((st.n / tf[i - 1].n) * 100) : 0}% lanjut`), el('span')));
+    const w = top ? Math.max(3, Math.round((st.n / top) * 100)) : 3;
+    $('tempFunnel').append(el('div', { class: 'tf-row' }, el('span', {}, st.label), el('div', {}, el('div', { class: `tf-bar ${st.key}`, style: `width:${w}%`, title: `${st.n} lead` })),
+      el('span', { class: 'stat' }, `${st.n} (${top ? Math.round((st.n / top) * 100) : 0}%)`)));
+  });
+  const tn = d.tempNow || { cold: 0, warm: 0, hot: 0 };
+  $('tempNow').innerHTML = '';
+  for (const k of ['hot', 'warm', 'cold']) $('tempNow').append(el('span', { class: `badge temp ${k}`, style: 'cursor:pointer', title: 'Buka daftar chat dengan suhu ini',
+    onclick: () => { showView('Inbox'); setFilter('all'); $('tempFilter').value = k; loadChats(); } }, `${state.meta.temps[k]}: ${tn[k]}`));
+  table('channelTable', ['Kanal', 'Lead', 'Pernah hot', 'Booking', 'Konversi'], (d.byChannel || []).map((r) => [r.name, r.inbound, r.hot, r.booking, conv(r.inbound, r.booking)]));
   table('branchTable', ['Cabang', 'Chat masuk', 'Booking', 'Konversi'], d.byBranch.map((r) => [r.branch, r.inbound, r.booking, conv(r.inbound, r.booking)]));
   table('srcTable', ['Sumber', 'Chat masuk', 'Booking', 'Konversi'], d.bySource.map((r) => [r.source, r.inbound, r.booking, conv(r.inbound, r.booking)]));
   table('reasonTable', ['Alasan', 'Jumlah'], d.byReason.map((r) => [r.reason, r.n]));
@@ -1100,7 +1176,26 @@ async function loadSettings() {
   $('sTplNoReply').value = s.tpl_no_reply; $('sTplH1').value = s.tpl_h1; $('sTplH7').value = s.tpl_h7; $('sTplH30').value = s.tpl_h30;
   $('sLogoPreview').classList.toggle('hidden', !s.has_logo); $('sLogoDel').classList.toggle('hidden', !s.has_logo);
   if (s.has_logo) $('sLogoPreview').src = `/clinic-logo?t=${Date.now()}`;
-  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa();
+  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels();
+}
+async function renderChannels() {
+  const box = $('channelBox');
+  let d;
+  try { d = await api('/api/channels'); } catch { box.textContent = 'Status kanal tidak bisa dimuat.'; return; }
+  box.innerHTML = '';
+  const copyBtn = (text) => el('button', { class: 'small', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('Disalin'); } catch { prompt('Salin alamat ini', text); } } }, 'Salin');
+  for (const [key, name, envs] of [['instagram', 'Instagram DM', 'IG_APP_SECRET, IG_ACCESS_TOKEN'], ['threads', 'Threads (balasan & mention publik)', 'THREADS_APP_SECRET, THREADS_ACCESS_TOKEN']]) {
+    const c = d[key];
+    const status = c.ready ? 'Terhubung' : `Belum diatur. Isi ${envs} di .env server.`;
+    box.append(el('div', { class: 'chrow' },
+      el('b', { style: 'grid-column: 1 / -1' }, el('span', { class: 'dot ' + (c.ready ? (c.lastError ? 'wait' : 'ok') : 'bad') }), ' ', name),
+      el('span', { class: 'stat' }, 'Status'), el('span', {}, status + (c.username ? ` · @${c.username}` : '')),
+      el('span', { class: 'stat' }, 'Webhook'), el('span', { class: 'row' }, el('code', {}, c.webhook), copyBtn(c.webhook)),
+      el('span', { class: 'stat' }, 'Verify token'), el('span', {}, d.verifyTokenSet ? 'Sudah diisi (META_VERIFY_TOKEN)' : 'Belum diisi: isi META_VERIFY_TOKEN di .env'),
+      el('span', { class: 'stat' }, 'Event terakhir'), el('span', {}, c.lastEventAt ? fmtDT(c.lastEventAt) : '–'),
+      el('span', { class: 'stat' }, 'Token diperpanjang'), el('span', {}, c.tokenRefreshedAt ? fmtDT(c.tokenRefreshedAt) : '–'),
+      c.lastError ? el('span', { class: 'stat' }, 'Error terakhir') : null, c.lastError ? el('span', { class: 'error' }, c.lastError) : null));
+  }
 }
 $('sSave').onclick = async () => {
   try {

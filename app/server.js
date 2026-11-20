@@ -31,6 +31,24 @@ const BLAST_COOLDOWN_DAYS = Number(process.env.BLAST_COOLDOWN_DAYS || 7);
 const BLAST_FOOTER = '\n\nBalas STOP jika tidak ingin menerima info lagi.';
 const JOB_TICK_MS = Number(process.env.JOB_TICK_MS || 60000);
 
+// Kanal Meta (opsional). Kosongkan kalau klinik hanya memakai WhatsApp.
+const META_VERIFY_TOKEN = process.env.META_VERIFY_TOKEN || '';
+const IG = {
+  appSecret: process.env.IG_APP_SECRET || '',
+  envToken: process.env.IG_ACCESS_TOKEN || '',
+  userId: process.env.IG_USER_ID || 'me',
+  version: process.env.IG_API_VERSION || 'v23.0',
+  base: (process.env.IG_GRAPH_URL || 'https://graph.instagram.com').replace(/\/$/, ''),
+};
+const TH = {
+  appSecret: process.env.THREADS_APP_SECRET || '',
+  envToken: process.env.THREADS_ACCESS_TOKEN || '',
+  userId: process.env.THREADS_USER_ID || 'me',
+  username: (process.env.THREADS_USERNAME || '').replace(/^@/, '').toLowerCase(),
+  base: (process.env.THREADS_GRAPH_URL || 'https://graph.threads.net').replace(/\/$/, ''),
+  publishDelayMs: Number(process.env.THREADS_PUBLISH_DELAY_MS || 30000),
+};
+
 if (APP_SECRET.length < 16) {
   console.error('APP_SECRET wajib diisi, minimal 16 karakter.');
   process.exit(1);
@@ -65,7 +83,14 @@ const DEFAULT_ROLES = [
 
 const STAGES = { 1: '1. Chat masuk', 2: '2. Direspons', 3: '3. Konsultasi', 4: '4. Booking', 5: '5. Datang' };
 const STATUSES = ['Aktif', 'Berhenti', 'Selesai'];
-const SOURCES = ['Meta Ads', 'Instagram organik', 'Referral', 'Lainnya'];
+const SOURCES = ['Meta Ads', 'Instagram organik', 'Threads', 'Referral', 'Lainnya'];
+const CHANNELS = { wa: 'WhatsApp', ig: 'Instagram', th: 'Threads' };
+const channelOf = (chatId) => (String(chatId).startsWith('ig:') ? 'ig' : String(chatId).startsWith('th:') ? 'th' : 'wa');
+// Suhu lead. Otomatis dari aktivitas chat, CS boleh mengoreksi.
+const TEMPS = { cold: 'Cold', warm: 'Warm', hot: 'Hot' };
+const TEMP_RANK = { cold: 1, warm: 2, hot: 3 };
+const HOT_RE = /\b(booking|book|reservasi|reserve|daftar|jadwal|slot|besok|lusa|jam berapa|bisa jam|mau datang|bisa datang|ke klinik|dp|transfer|bayar)\b/i;
+const WARM_RE = /\b(harga|berapa|biaya|price|pricelist|promo|diskon|paket|konsultasi|cocok|hasilnya|efek)\b/i;
 const REASONS = ['Harga', 'Jadwal tidak cocok', 'Lokasi jauh', 'Hanya tanya-tanya', 'Tidak membalas', 'Lainnya'];
 const BOOKING_STATUSES = ['Belum', 'Terjadwal', 'Datang', 'Batal'];
 const TREATMENT_STATUSES = ['Belum', 'Sudah'];
@@ -186,6 +211,16 @@ addColumn('contacts', 'therapist', 'TEXT');
 addColumn('labels', 'wa_label_id', 'TEXT');
 addColumn('labels', 'wa_synced', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('events', 'detail', 'TEXT');
+addColumn('contacts', 'channel', "TEXT NOT NULL DEFAULT 'wa'");
+addColumn('contacts', 'handle', 'TEXT');
+addColumn('contacts', 'temp', "TEXT NOT NULL DEFAULT 'cold'");
+addColumn('contacts', 'temp_manual', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('contacts', 'temp_peak', 'INTEGER NOT NULL DEFAULT 1');
+addColumn('contacts', 'temp_at', 'INTEGER');
+addColumn('messages', 'ext_ref', 'TEXT');
+addColumn('messages', 'context', 'TEXT');
+addColumn('messages', 'status', 'TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_channel ON contacts(channel)');
 
 // Isi kolom waktu baru untuk data versi lama.
 db.exec(`UPDATE contacts SET
@@ -266,10 +301,10 @@ const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUE
 
 const q = {
   getContact: db.prepare('SELECT * FROM contacts WHERE chat_id = ?'),
-  insertContact: db.prepare(`INSERT INTO contacts (chat_id, name, phone, source, ad_code, first_in_at, last_msg_at, last_preview, unread, last_in_at, last_out_at)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-  insertMsg: db.prepare(`INSERT OR IGNORE INTO messages (id, chat_id, from_me, body, has_media, media_url, media_type, ts, sent_by)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  insertContact: db.prepare(`INSERT INTO contacts (chat_id, name, phone, source, ad_code, first_in_at, last_msg_at, last_preview, unread, last_in_at, last_out_at, channel, handle)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  insertMsg: db.prepare(`INSERT OR IGNORE INTO messages (id, chat_id, from_me, body, has_media, media_url, media_type, ts, sent_by, ext_ref, context)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   recentOwnDup: db.prepare(`SELECT id FROM messages WHERE chat_id = ? AND from_me = 1 AND sent_by IS NOT NULL
                             AND body = ? AND ABS(ts - ?) < 120000 LIMIT 1`),
   messages: db.prepare('SELECT * FROM (SELECT * FROM messages WHERE chat_id = ? ORDER BY ts DESC LIMIT 300) ORDER BY ts ASC'),
@@ -319,7 +354,7 @@ function mobileNotify(target, data) {
 function closeMobileStreams(userId) {
   for (const c of mobileClients) if (c.userId === userId) { try { c.res.end(); } catch {} mobileClients.delete(c); }
 }
-const contactLabel = (c) => c.name || (c.phone ? `+${c.phone}` : 'Pelanggan');
+const contactLabel = (c) => c.name || (c.handle ? `@${c.handle}` : c.phone ? `+${c.phone}` : 'Pelanggan');
 
 // ---------- Helper ----------
 const toMs = (t) => (!t ? now() : t > 1e12 ? t : t * 1000);
@@ -416,7 +451,7 @@ async function saveIncomingEvent(evt) {
     if (!contact) {
       const code = !fromMe ? (body.match(/#([A-Za-z0-9_-]{2,20})/) || [])[1] || null : null;
       q.insertContact.run(chatId, pushName, phone, code ? 'Meta Ads' : null, code,
-        fromMe ? null : ts, ts, preview(body, hasMedia), fromMe ? 0 : 1, fromMe ? null : ts, fromMe ? ts : null);
+        fromMe ? null : ts, ts, preview(body, hasMedia), fromMe ? 0 : 1, fromMe ? null : ts, fromMe ? ts : null, 'wa', null);
       if (!fromMe) {
         const lead = db.prepare("SELECT id FROM labels WHERE name = 'Lead Baru'").get();
         if (lead) { db.prepare('INSERT OR IGNORE INTO contact_labels (chat_id, label_id) VALUES (?, ?)').run(chatId, lead.id); syncChatLabels(chatId); }
@@ -435,31 +470,303 @@ async function saveIncomingEvent(evt) {
       .run(ts, preview(body, hasMedia), fromMe ? 0 : 1, pushName, fromMe ? null : ts, fromMe ? 1 : 0, ts, fromMe ? 1 : 0, ts, chatId);
   }
 
-  if (!fromMe) {
+  const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, p.media?.url || null, p.media?.mimetype || null, ts, null, null, null).changes > 0;
+  finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted });
+}
+
+// Bagian bersama semua kanal setelah pesan disimpan.
+function finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted }) {
+  if (!fromMe && inserted) {
     // Pelanggan membalas: hentikan rantai reminder "belum membalas".
     db.prepare('UPDATE contacts SET wait_customer_since = NULL, no_reply_stopped = NULL WHERE chat_id = ?').run(chatId);
     const r = db.prepare(`UPDATE reminders SET status = 'cancelled', note = 'Pelanggan sudah membalas', done_at = ?
                           WHERE chat_id = ? AND type = 'no_reply' AND status = 'pending'`).run(ts, chatId);
     if (r.changes) broadcast({ type: 'reminder' });
-    if (/^\s*(stop|berhenti)\s*$/i.test(body)) {
+    if (channelOf(chatId) === 'wa' && /^\s*(stop|berhenti)\s*$/i.test(body)) {
       db.prepare('UPDATE contacts SET opted_out = 1 WHERE chat_id = ?').run(chatId);
       audit(null, 'opt_out', chatId);
     }
   }
-
-  const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, p.media?.url || null, p.media?.mimetype || null, ts, null).changes > 0;
-  if (fromMe) afterOutgoing(chatId, ts, null);
+  if (fromMe && inserted) afterOutgoing(chatId, ts, null);
+  if (!fromMe && inserted) recomputeTemp(chatId);
   const after = q.getContact.get(chatId);
   broadcast({ type: 'chat', chatId, inbound: !fromMe, msgId: id, assignedTo: after?.assigned_to || null });
   // Webhook yang terkirim dua kali (pesan sama) tidak membunyikan HP dua kali.
   if (!fromMe && after && inserted) {
     const text = preview(body, hasMedia) || 'Pesan baru';
+    const channel = after.channel || 'wa';
     if (!after.assigned_to) {
-      mobileNotify('agents', { type: 'lead', chatId, isNew, name: contactLabel(after), text, ts });
+      mobileNotify('agents', { type: 'lead', chatId, isNew, channel, name: contactLabel(after), text, ts });
     } else {
-      mobileNotify(after.assigned_to, { type: 'message', chatId, name: contactLabel(after), text, ts });
+      mobileNotify(after.assigned_to, { type: 'message', chatId, channel, name: contactLabel(after), text, ts });
     }
   }
+}
+
+// ======================================================================
+// Suhu lead (cold / warm / hot)
+// ======================================================================
+function autoTemp(c) {
+  if (c.status === 'Berhenti') return 'cold';
+  if (['Terjadwal', 'Datang'].includes(c.booking_status) || c.stage >= 4) return 'hot';
+  const t = now();
+  const recent = db.prepare('SELECT body, ts FROM messages WHERE chat_id = ? AND from_me = 0 AND ts > ? ORDER BY ts DESC LIMIT 20')
+    .all(c.chat_id, t - 7 * 86400000);
+  const text7 = recent.map((m) => m.body || '').join('\n');
+  const text3 = recent.filter((m) => m.ts > t - 3 * 86400000).map((m) => m.body || '').join('\n');
+  const askedPrice = db.prepare(`SELECT 1 FROM contact_labels cl JOIN labels l ON l.id = cl.label_id
+                                 WHERE cl.chat_id = ? AND l.name = 'Tanya harga'`).get(c.chat_id);
+  // Pelanggan membalas lagi setelah CS merespons = ada percakapan.
+  const engaged = c.first_reply_at && c.last_in_at && c.last_in_at > c.first_reply_at;
+  let temp = 'cold';
+  if (c.stage >= 3 || engaged || askedPrice || WARM_RE.test(text7)) temp = 'warm';
+  if (HOT_RE.test(text3)) temp = 'hot';
+  // Lama tidak ada kabar dari pelanggan: suhu turun.
+  const idle = t - (c.last_in_at || c.first_in_at || t);
+  if (temp === 'warm' && idle > 7 * 86400000) temp = 'cold';
+  return temp;
+}
+// Hitung ulang suhu satu kontak. Koreksi CS dipertahankan, kecuali lead sudah booking (otomatis Hot).
+function recomputeTemp(chatId) {
+  const c = q.getContact.get(chatId);
+  if (!c) return false;
+  const booked = ['Terjadwal', 'Datang'].includes(c.booking_status) || c.stage >= 4;
+  let temp = c.temp_manual ? c.temp : autoTemp(c);
+  let manual = c.temp_manual;
+  if (booked && temp !== 'hot') { temp = 'hot'; manual = 0; }
+  const peak = Math.max(c.temp_peak || 1, TEMP_RANK[temp] || 1);
+  if (temp === c.temp && peak === c.temp_peak && manual === c.temp_manual) return false;
+  db.prepare('UPDATE contacts SET temp = ?, temp_peak = ?, temp_manual = ?, temp_at = ? WHERE chat_id = ?')
+    .run(temp, peak, manual, now(), chatId);
+  return true;
+}
+// Pendinginan berkala: lead yang lama diam turun suhunya.
+let lastCoolAt = 0;
+function coolingJob() {
+  if (now() - lastCoolAt < 30 * 60000) return;
+  lastCoolAt = now();
+  const rows = db.prepare(`SELECT chat_id FROM contacts WHERE temp != 'cold' AND temp_manual = 0
+                           AND COALESCE(last_in_at, first_in_at, 0) < ? LIMIT 1000`).all(now() - 3 * 86400000);
+  let changed = 0;
+  for (const r of rows) if (recomputeTemp(r.chat_id)) changed++;
+  if (changed) broadcast({ type: 'chat' });
+}
+if (!db.prepare("SELECT value FROM settings WHERE key = 'temp_seeded'").get()) {
+  for (const r of db.prepare('SELECT chat_id FROM contacts').all()) recomputeTemp(r.chat_id);
+  db.prepare("INSERT INTO settings (key, value) VALUES ('temp_seeded', '1')").run();
+}
+
+// ======================================================================
+// Kanal Instagram DM & Threads (API resmi Meta)
+// ======================================================================
+const channelState = {
+  ig: { lastEventAt: null, lastError: null, lastSendAt: null },
+  th: { lastEventAt: null, lastError: null, lastSendAt: null },
+};
+const sha = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
+// Token yang diperpanjang otomatis disimpan di database, selama token di .env belum diganti.
+function tokenFor(ch) {
+  const env = ch === 'ig' ? IG.envToken : TH.envToken;
+  if (!env) return '';
+  const row = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
+  return row(`${ch}_token_src`) === sha(env) && row(`${ch}_token`) ? row(`${ch}_token`) : env;
+}
+const igReady = () => !!(IG.appSecret && tokenFor('ig'));
+const thReady = () => !!(TH.appSecret && tokenFor('th'));
+
+function validMetaSignature(raw, header, secret) {
+  if (!secret || !header || !String(header).startsWith('sha256=')) return false;
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex');
+  const a = Buffer.from(expected), b = Buffer.from(String(header));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function metaFetch(url, opts = {}) {
+  const r = await fetch(url, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error?.message || `HTTP ${r.status}`);
+  return j;
+}
+
+// Satu pesan masuk/keluar dari kanal sosial.
+async function ingestSocial({ channel, chatId, fromMe, body, hasMedia, mediaUrl, mediaType, ts, id, extRef, context, profile, source, adCode }) {
+  if (q.getMsg.get(id)) return; // webhook terkirim ulang
+  if (fromMe && q.recentOwnDup.get(chatId, body, ts)) return;
+  let contact = q.getContact.get(chatId);
+  let isNew = false;
+  if (!contact) {
+    const p = (await profile?.().catch(() => null)) || {};
+    q.insertContact.run(chatId, p.name || null, null, source || null, adCode || null,
+      fromMe ? null : ts, ts, preview(body, hasMedia), fromMe ? 0 : 1, fromMe ? null : ts, fromMe ? ts : null, channel, p.handle || null);
+    if (!fromMe) {
+      const lead = db.prepare("SELECT id FROM labels WHERE name = 'Lead Baru'").get();
+      if (lead) db.prepare('INSERT OR IGNORE INTO contact_labels (chat_id, label_id) VALUES (?, ?)').run(chatId, lead.id);
+    }
+    isNew = true;
+  } else {
+    db.prepare(`UPDATE contacts SET
+        last_msg_at = MAX(COALESCE(last_msg_at, 0), ?), last_preview = ?, unread = unread + ?,
+        first_in_at = COALESCE(first_in_at, ?),
+        last_in_at = CASE WHEN ? THEN last_in_at ELSE MAX(COALESCE(last_in_at, 0), ?) END,
+        last_out_at = CASE WHEN ? THEN MAX(COALESCE(last_out_at, 0), ?) ELSE last_out_at END,
+        source = COALESCE(source, ?), ad_code = COALESCE(ad_code, ?)
+      WHERE chat_id = ?`)
+      .run(ts, preview(body, hasMedia), fromMe ? 0 : 1, fromMe ? null : ts, fromMe ? 1 : 0, ts, fromMe ? 1 : 0, ts, source || null, adCode || null, chatId);
+  }
+  const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, mediaUrl || null, mediaType || null, ts, null,
+    extRef || null, context ? JSON.stringify(context) : null).changes > 0;
+  channelState[channel].lastEventAt = now();
+  finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted });
+}
+
+// ---------- Instagram ----------
+const igReferrals = new Map(); // IGSID → referral iklan yang datang sebelum pesan pertama
+async function igProfile(igsid) {
+  const j = await metaFetch(`${IG.base}/${IG.version}/${encodeURIComponent(igsid)}?fields=name,username&access_token=${encodeURIComponent(tokenFor('ig'))}`);
+  return { name: j.name || (j.username ? `@${j.username}` : null), handle: j.username || null };
+}
+async function igIngest(payload) {
+  for (const entry of payload?.entry || []) {
+    for (const ev of entry.messaging || []) {
+      const msg = ev.message;
+      const ref = ev.referral || msg?.referral || null;
+      const echo = !!msg?.is_echo;
+      const igsid = echo ? ev.recipient?.id : ev.sender?.id;
+      if (!igsid) continue;
+      const adCode = ref ? String(ref.ref || ref.ad_id || '').slice(0, 40) || null : null;
+      if (!msg) { if (ref) igReferrals.set(igsid, { adCode, at: now() }); continue; }
+      if (msg.is_deleted || msg.is_unsupported) continue;
+      const pending = igReferrals.get(igsid);
+      igReferrals.delete(igsid);
+      const att = (msg.attachments || [])[0];
+      const body = typeof msg.text === 'string' ? msg.text : '';
+      await ingestSocial({
+        channel: 'ig', chatId: `ig:${igsid}`, fromMe: echo, body,
+        hasMedia: att ? 1 : 0, mediaUrl: att?.payload?.url || null, mediaType: att?.type || null,
+        ts: Number(ev.timestamp) || now(), id: `ig:${msg.mid || `${igsid}_${ev.timestamp}`}`, extRef: msg.mid || null,
+        context: msg.reply_to?.story ? { kind: 'story_reply' } : null,
+        profile: () => igProfile(igsid),
+        source: adCode || pending?.adCode ? 'Meta Ads' : 'Instagram organik', adCode: adCode || pending?.adCode || null,
+      });
+    }
+  }
+}
+async function igSend(c, text) {
+  if (!igReady()) throw new Error('Instagram belum dihubungkan');
+  if (text.length > 1000) throw new Error('Pesan Instagram maksimal 1.000 karakter');
+  const since = now() - (c.last_in_at || 0);
+  const body = { recipient: { id: c.chat_id.slice(3) }, message: { text } };
+  // Aturan Meta: balasan biasa maksimal 24 jam setelah pesan pelanggan, tag Human Agent sampai 7 hari.
+  if (since > 7 * 86400000) throw new Error('Instagram hanya mengizinkan balasan sampai 7 hari setelah pesan terakhir pelanggan');
+  if (since > 24 * 3600000) Object.assign(body, { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' });
+  const j = await metaFetch(`${IG.base}/${IG.version}/${IG.userId}/messages`, {
+    method: 'POST', headers: { Authorization: `Bearer ${tokenFor('ig')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  channelState.ig.lastSendAt = now();
+  return { id: `ig:${j.message_id || crypto.randomUUID()}`, extRef: j.message_id || null };
+}
+
+// ---------- Threads ----------
+function collectThreadsChanges(node, out = []) {
+  if (Array.isArray(node)) { for (const n of node) collectThreadsChanges(n, out); return out; }
+  if (!node || typeof node !== 'object') return out;
+  if (node.field && node.value && typeof node.value === 'object') out.push(node);
+  for (const k of ['values', 'entry', 'changes']) if (node[k]) collectThreadsChanges(node[k], out);
+  return out;
+}
+async function thIngest(payload) {
+  for (const ch of collectThreadsChanges(payload)) {
+    if (!['replies', 'mentions'].includes(ch.field)) continue;
+    const v = ch.value;
+    const username = String(v.username || '').replace(/^@/, '').toLowerCase();
+    if (!username || !v.id) continue;
+    const own = TH.username && username === TH.username;
+    if (own) continue; // balasan klinik sendiri sudah tercatat saat dikirim
+    const url = v.permalink || (v.shortcode ? `https://www.threads.com/@${username}/post/${v.shortcode}` : null);
+    await ingestSocial({
+      channel: 'th', chatId: `th:${username}`, fromMe: false, body: typeof v.text === 'string' ? v.text : '',
+      hasMedia: v.media_url ? 1 : 0, mediaUrl: v.media_url || null, mediaType: v.media_type || null,
+      ts: Date.parse(v.timestamp) || now(), id: `th:${v.id}`, extRef: String(v.id),
+      context: { kind: ch.field === 'replies' ? 'reply' : 'mention', root: v.root_post?.id || null, url },
+      profile: async () => ({ name: `@${username}`, handle: username }), source: 'Threads',
+    });
+  }
+}
+async function thFetchMe() {
+  if (!tokenFor('th')) return;
+  try {
+    const j = await metaFetch(`${TH.base}/v1.0/me?fields=id,username&access_token=${encodeURIComponent(tokenFor('th'))}`);
+    if (j.username) TH.username = String(j.username).toLowerCase();
+  } catch (e) { channelState.th.lastError = `Profil Threads: ${e.message}`; }
+}
+// Balasan Threads tampil publik. Dikirim bertahap (buat container, tunggu, terbitkan), jadi berjalan di latar.
+function thSend(c, text, sentBy) {
+  if (!thReady()) throw new Error('Threads belum dihubungkan');
+  if (text.length > 500) throw new Error('Balasan Threads maksimal 500 karakter');
+  const target = db.prepare('SELECT ext_ref FROM messages WHERE chat_id = ? AND from_me = 0 AND ext_ref IS NOT NULL ORDER BY ts DESC LIMIT 1').get(c.chat_id);
+  if (!target) throw new Error('Tidak ada balasan atau mention yang bisa dijawab');
+  const id = `th:out:${crypto.randomUUID()}`;
+  const ts = now();
+  db.prepare(`INSERT INTO messages (id, chat_id, from_me, body, has_media, ts, sent_by, status, context) VALUES (?, ?, 1, ?, 0, ?, ?, 'sending', ?)`)
+    .run(id, c.chat_id, text, ts, sentBy, JSON.stringify({ kind: 'public_reply', reply_to: target.ext_ref }));
+  db.prepare('UPDATE contacts SET last_msg_at = ?, last_preview = ? WHERE chat_id = ?').run(ts, preview(text, 0), c.chat_id);
+  (async () => {
+    const tok = encodeURIComponent(tokenFor('th'));
+    const form = (o) => new URLSearchParams(o);
+    try {
+      const box = await metaFetch(`${TH.base}/v1.0/${TH.userId}/threads`, {
+        method: 'POST', body: form({ media_type: 'TEXT', text, reply_to_id: target.ext_ref, access_token: tokenFor('th') }),
+      });
+      let published = null, lastErr = null;
+      for (const wait of [TH.publishDelayMs, 15000, 30000]) {
+        await new Promise((r) => setTimeout(r, wait));
+        try {
+          published = await metaFetch(`${TH.base}/v1.0/${TH.userId}/threads_publish?creation_id=${encodeURIComponent(box.id)}&access_token=${tok}`, { method: 'POST' });
+          break;
+        } catch (e) { lastErr = e; }
+      }
+      if (!published) throw lastErr || new Error('Gagal menerbitkan');
+      db.prepare('UPDATE messages SET status = NULL, ext_ref = ? WHERE id = ?').run(String(published.id), id);
+      channelState.th.lastSendAt = now();
+    } catch (e) {
+      db.prepare("UPDATE messages SET status = 'failed' WHERE id = ?").run(id);
+      channelState.th.lastError = `Kirim balasan: ${e.message}`;
+      audit(sentBy, 'send_failed', c.chat_id, 'Threads', { error: e.message });
+    }
+    broadcast({ type: 'chat', chatId: c.chat_id });
+  })();
+  return { id, pending: true };
+}
+
+// Token Instagram dan Threads berlaku 60 hari. Diperpanjang otomatis tiap 7 hari.
+async function refreshTokens() {
+  for (const ch of ['ig', 'th']) {
+    const env = ch === 'ig' ? IG.envToken : TH.envToken;
+    if (!env) continue;
+    const last = Number(db.prepare('SELECT value FROM settings WHERE key = ?').get(`${ch}_token_at`)?.value || 0);
+    const src = db.prepare('SELECT value FROM settings WHERE key = ?').get(`${ch}_token_src`)?.value;
+    if (src === sha(env) && now() - last < 7 * 86400000) continue;
+    const url = ch === 'ig'
+      ? `${IG.base}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(tokenFor('ig'))}`
+      : `${TH.base}/refresh_access_token?grant_type=th_refresh_token&access_token=${encodeURIComponent(tokenFor('th'))}`;
+    try {
+      const j = await metaFetch(url);
+      if (!j.access_token) throw new Error('tidak ada token baru');
+      setSetting(`${ch}_token`, j.access_token);
+      setSetting(`${ch}_token_src`, sha(env));
+      setSetting(`${ch}_token_at`, now());
+    } catch (e) {
+      channelState[ch].lastError = `Perpanjang token: ${e.message}`;
+    }
+  }
+}
+
+// Kirim lewat kanal kontak.
+async function sendViaChannel(c, text, sentBy) {
+  const ch = c.channel || channelOf(c.chat_id);
+  if (ch === 'ig') return igSend(c, text);
+  if (ch === 'th') return thSend(c, text, sentBy);
+  return { id: await sendText(c.chat_id, text) };
 }
 
 // Setelah CS membalas (dari aplikasi atau HP).
@@ -509,6 +816,7 @@ async function waDeleteLabel(waId) {
   try { await waha('DELETE', `/api/${WAHA_SESSION}/labels/${encodeURIComponent(waId)}`); } catch { /* diabaikan */ }
 }
 async function syncChatLabels(chatId) {
+  if (channelOf(chatId) !== 'wa') return; // label WA Business hanya untuk chat WhatsApp
   try {
     const labels = db.prepare(`SELECT l.* FROM contact_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = ?`).all(chatId);
     for (const l of labels) if (!l.wa_label_id) await waEnsureLabel(l);
@@ -524,7 +832,7 @@ async function syncChatLabels(chatId) {
 async function syncAllLabels() {
   let ok = 0, fail = 0;
   for (const l of db.prepare('SELECT * FROM labels').all()) (await waEnsureLabel(l)) ? ok++ : fail++;
-  const chats = db.prepare('SELECT DISTINCT chat_id FROM contact_labels').all();
+  const chats = db.prepare("SELECT DISTINCT cl.chat_id FROM contact_labels cl JOIN contacts c ON c.chat_id = cl.chat_id WHERE c.channel = 'wa'").all();
   for (const c of chats) await syncChatLabels(c.chat_id);
   return { labels: ok, failed: fail, chats: chats.length };
 }
@@ -643,6 +951,27 @@ app.post('/webhook/waha', express.json({ limit: '10mb' }), (req, res) => {
   })().catch((e) => console.error('Gagal memproses webhook:', e));
 });
 
+// Webhook Meta: verifikasi saat didaftarkan di App Dashboard.
+function metaHandshake(req, res) {
+  const ok = req.query['hub.mode'] === 'subscribe' && META_VERIFY_TOKEN && safeEqual(req.query['hub.verify_token'] || '', META_VERIFY_TOKEN);
+  return ok ? res.type('text/plain').send(String(req.query['hub.challenge'] || '')) : res.sendStatus(403);
+}
+app.get('/webhook/instagram', metaHandshake);
+app.get('/webhook/threads', metaHandshake);
+for (const [ch, route, handler] of [['ig', '/webhook/instagram', igIngest], ['th', '/webhook/threads', thIngest]]) {
+  app.post(route, express.raw({ type: '*/*', limit: '5mb' }), (req, res) => {
+    const secret = ch === 'ig' ? IG.appSecret : TH.appSecret;
+    if (!validMetaSignature(req.body, req.get('x-hub-signature-256'), secret)) {
+      channelState[ch].lastError = 'Webhook ditolak: tanda tangan tidak cocok (cek APP_SECRET)';
+      return res.sendStatus(403);
+    }
+    res.sendStatus(200);
+    let payload;
+    try { payload = JSON.parse(req.body.toString('utf8')); } catch { return; }
+    handler(payload).catch((e) => { channelState[ch].lastError = e.message; console.error(`Webhook ${ch}:`, e); });
+  });
+}
+
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/clinic-logo', (req, res) => {
@@ -715,7 +1044,8 @@ app.get('/api/me', (req, res) => {
     user: req.user, role: req.u.role_name, perms: [...req.u.perms], branchId: req.u.branch_id,
     agents: agentNames(), stages: STAGES, statuses: STATUSES, sources: SOURCES, reasons: REASONS,
     bookingStatuses: BOOKING_STATUSES, treatmentStatuses: TREATMENT_STATUSES, labelColors: LABEL_COLORS,
-    reminderTypes: REMINDER_TYPES, reminderOutcomes: REMINDER_OUTCOMES, permList: PERMS,
+    reminderTypes: REMINDER_TYPES, reminderOutcomes: REMINDER_OUTCOMES, permList: PERMS, channels: CHANNELS, temps: TEMPS,
+    channelReady: { wa: true, ig: igReady(), th: thReady() },
     labels: db.prepare('SELECT * FROM labels ORDER BY name').all(),
     branches: db.prepare('SELECT * FROM branches ORDER BY name').all(),
     settings: getSettings(),
@@ -776,7 +1106,9 @@ app.get('/api/chats', need('view_chats'), (req, res) => {
   if (filter === 'mine') { where.push('c.assigned_to = ?'); params.push(req.user); }
   if (filter === 'sla') { where.push("c.status = 'Aktif' AND c.last_in_at > COALESCE(c.last_out_at, 0) AND ? - c.last_in_at > ?"); params.push(now(), sla); }
   if (filter === 'waiting') { where.push("c.status = 'Aktif' AND c.last_in_at > COALESCE(c.last_out_at, 0)"); }
-  if (term) { where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.ad_code LIKE ? OR c.notes LIKE ?)'); params.push(...Array(4).fill(`%${term}%`)); }
+  if (term) { where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.handle LIKE ? OR c.ad_code LIKE ? OR c.notes LIKE ?)'); params.push(...Array(5).fill(`%${term}%`)); }
+  if (CHANNELS[req.query.channel]) { where.push('c.channel = ?'); params.push(req.query.channel); }
+  if (TEMPS[req.query.temp]) { where.push('c.temp = ?'); params.push(req.query.temp); }
   if (Number(req.query.label)) { where.push('EXISTS (SELECT 1 FROM contact_labels cl WHERE cl.chat_id = c.chat_id AND cl.label_id = ?)'); params.push(Number(req.query.label)); }
   if (Number(req.query.branch)) { where.push('c.branch_id = ?'); params.push(Number(req.query.branch)); }
   if (req.query.agent) { where.push('c.assigned_to = ?'); params.push(String(req.query.agent)); }
@@ -875,6 +1207,11 @@ app.patch('/api/chats/:id', (req, res) => {
   if (b.treatment_date !== undefined) n.treatment_date = isIsoDate(b.treatment_date) ? b.treatment_date : null;
   if (b.therapist !== undefined) n.therapist = str(b.therapist, 80);
   if (n.treatment_status === 'Sudah' && !n.treatment_date) return res.status(400).json({ error: 'Isi tanggal treatment dulu' });
+  let tempChange = null;
+  if (b.temp !== undefined) {
+    if (b.temp !== 'auto' && !TEMPS[b.temp]) return res.status(400).json({ error: 'Suhu lead tidak valid' });
+    tempChange = b.temp;
+  }
 
   // Booking dan treatment ikut menaikkan tahap funnel.
   if (['Terjadwal', 'Datang'].includes(n.booking_status)) n.stage = Math.max(n.stage, n.booking_status === 'Datang' ? 5 : 4);
@@ -897,6 +1234,10 @@ app.patch('/api/chats/:id', (req, res) => {
       .run(`Tiket ${n.status.toLowerCase()}`, now(), c.chat_id);
   }
   schedulePostTreatment({ ...n, chat_id: c.chat_id }, req.user);
+  if (tempChange === 'auto') db.prepare('UPDATE contacts SET temp_manual = 0 WHERE chat_id = ?').run(c.chat_id);
+  else if (tempChange) db.prepare('UPDATE contacts SET temp = ?, temp_manual = 1 WHERE chat_id = ?').run(tempChange, c.chat_id);
+  recomputeTemp(c.chat_id);
+  if (tempChange) audit(req.user, 'temp', c.chat_id, tempChange === 'auto' ? 'Otomatis' : TEMPS[tempChange], { from: c.temp, manual: c.temp_manual });
   broadcast({ type: 'chat', chatId: c.chat_id });
   broadcast({ type: 'reminder' });
   res.json({ contact: q.getContact.get(c.chat_id) });
@@ -924,23 +1265,31 @@ app.post('/api/chats/:id/send', need('reply'), async (req, res) => {
   const text = String(req.body?.text || '').trim();
   if (!text) return res.status(400).json({ error: 'Pesan kosong' });
   if (text.length > 4000) return res.status(400).json({ error: 'Pesan terlalu panjang' });
+  const ch = c.channel || channelOf(c.chat_id);
   try {
-    const id = await sendText(c.chat_id, text);
+    const sent = await sendViaChannel(c, text, req.user);
     const ts = now();
-    recordOutgoing(id, c.chat_id, text, req.user, ts);
+    if (!sent.pending) {
+      recordOutgoing(sent.id, c.chat_id, text, req.user, ts);
+      if (sent.extRef) db.prepare('UPDATE messages SET ext_ref = ? WHERE id = ?').run(sent.extRef, sent.id);
+    }
     afterOutgoing(c.chat_id, ts, req.user);
-    audit(req.user, 'reply', c.chat_id, `${text.length} karakter`, req.body?.reminderId ? { reminder: Number(req.body.reminderId) } : null);
+    audit(req.user, 'reply', c.chat_id, `${text.length} karakter`, { channel: ch, ...(req.body?.reminderId ? { reminder: Number(req.body.reminderId) } : {}) });
     broadcast({ type: 'chat', chatId: c.chat_id });
-    res.json({ ok: true });
+    res.json({ ok: true, pending: !!sent.pending });
   } catch (e) {
     console.error('Kirim gagal:', e.message);
-    res.status(502).json({ error: 'WhatsApp menolak pengiriman. Cek koneksi WA.' });
+    if (ch !== 'wa') channelState[ch].lastError = `Kirim: ${e.message}`;
+    const msg = ch === 'wa' ? 'WhatsApp menolak pengiriman. Cek koneksi WA.' : `${CHANNELS[ch]}: ${e.message}`;
+    res.status(ch === 'wa' ? 502 : 400).json({ error: msg });
   }
 });
 
 app.get('/api/media/:msgId', need('view_chats'), async (req, res) => {
   const m = q.getMsg.get(req.params.msgId);
   if (!m || !m.media_url) return res.sendStatus(404);
+  // Media Instagram/Threads ada di CDN Meta dan bisa kedaluwarsa.
+  if (channelOf(m.chat_id) !== 'wa') return /^https:\/\//.test(m.media_url) ? res.redirect(m.media_url) : res.sendStatus(404);
   try {
     const u = new URL(m.media_url, WAHA_URL);
     if (!u.pathname.startsWith('/api/files/')) return res.sendStatus(400);
@@ -1322,8 +1671,23 @@ app.get('/api/dashboard', need('view_dashboard'), (req, res) => {
   const byLabel = db.prepare(`SELECT l.name, l.color, COUNT(*) AS n FROM contact_labels cl JOIN labels l ON l.id = cl.label_id
                               JOIN contacts c ON c.chat_id = cl.chat_id WHERE c.first_in_at >= ? AND c.first_in_at < ?${branch ? ' AND c.branch_id = ?' : ''}
                               GROUP BY l.id ORDER BY n DESC`).all(start, end, ...bP);
+  // Funnel suhu: suhu tertinggi yang pernah dicapai lead di periode ini, lalu booking dan datang.
+  const tf = db.prepare(`SELECT COUNT(*) AS all_, COALESCE(SUM(temp_peak >= 2), 0) AS warm, COALESCE(SUM(temp_peak >= 3), 0) AS hot,
+      COALESCE(SUM(${isBooked}), 0) AS booking, COALESCE(SUM(stage >= 5), 0) AS came FROM contacts WHERE ${inRange}`).get(...rp);
+  const tn = db.prepare(`SELECT COALESCE(SUM(temp = 'cold'), 0) AS cold, COALESCE(SUM(temp = 'warm'), 0) AS warm, COALESCE(SUM(temp = 'hot'), 0) AS hot
+      FROM contacts WHERE status = 'Aktif' AND NOT ${isBooked} AND ${inRange}`).get(...rp);
+  const byChannel = db.prepare(`SELECT channel, COUNT(*) AS inbound, COALESCE(SUM(temp_peak >= 3), 0) AS hot, COALESCE(SUM(${isBooked}), 0) AS booking
+      FROM contacts WHERE ${inRange} GROUP BY channel ORDER BY inbound DESC`).all(...rp).map((r) => ({ ...r, name: CHANNELS[r.channel] || r.channel }));
   res.json({
     from, to, settings: s,
+    tempFunnel: [
+      { key: 'cold', label: 'Semua lead (cold)', n: tf.all_ },
+      { key: 'warm', label: 'Pernah warm', n: tf.warm },
+      { key: 'hot', label: 'Pernah hot', n: tf.hot },
+      { key: 'booking', label: 'Booking', n: tf.booking },
+      { key: 'came', label: 'Datang', n: tf.came },
+    ],
+    tempNow: tn, byChannel,
     overall: {
       ...o, avgRespMin: minutes(o.avg_resp), conversionPct: o.inbound ? Math.round((o.s4 / o.inbound) * 1000) / 10 : null,
       remToday, remOverdue, reached, bookedFromFollowUp, waitingOverSlaNow, unassignedNow,
@@ -1343,7 +1707,7 @@ const AUDIT_TYPES = {
   role_create: 'Menambah role', role_update: 'Mengubah role', role_delete: 'Menghapus role',
   label_create: 'Menambah label', label_update: 'Mengubah label master', label_delete: 'Menghapus label', label_sync: 'Sinkron label WA',
   branch_create: 'Menambah cabang', branch_update: 'Mengubah cabang', branch_delete: 'Menghapus cabang',
-  settings_update: 'Mengubah pengaturan', blast_create: 'Membuat blast', blast_control: 'Mengatur blast', opt_out: 'Pelanggan opt-out',
+  settings_update: 'Mengubah pengaturan', temp: 'Mengubah suhu lead', send_failed: 'Pengiriman gagal', blast_create: 'Membuat blast', blast_control: 'Mengatur blast', opt_out: 'Pelanggan opt-out',
 };
 app.get('/api/audit', need('view_audit'), (req, res) => {
   const { start, end } = rangeFromQuery(req);
@@ -1360,7 +1724,8 @@ app.get('/api/audit', need('view_audit'), (req, res) => {
 
 // ---------- Blast ----------
 function audienceQuery(f) {
-  const where = ['c.opted_out = 0', "c.chat_id NOT LIKE '%@g.us'", 'c.first_in_at IS NOT NULL'];
+  // Blast hanya lewat WhatsApp. Instagram melarang pesan promosi di luar 24 jam, Threads selalu publik.
+  const where = ["c.channel = 'wa'", 'c.opted_out = 0', "c.chat_id NOT LIKE '%@g.us'", 'c.first_in_at IS NOT NULL'];
   const params = [];
   if (f.labelId) { where.push('EXISTS (SELECT 1 FROM contact_labels cl WHERE cl.chat_id = c.chat_id AND cl.label_id = ?)'); params.push(f.labelId); }
   if (f.stage) { where.push('c.stage = ?'); params.push(f.stage); }
@@ -1494,6 +1859,19 @@ app.get('/api/wa/qr', need('manage_settings'), async (req, res) => {
   } catch { res.sendStatus(502); }
 });
 
+// ---------- Kanal Instagram & Threads ----------
+app.get('/api/channels', need('manage_settings'), (req, res) => {
+  const base = `${req.protocol}://${req.get('host')}`;
+  const tokenAt = (ch) => Number(db.prepare('SELECT value FROM settings WHERE key = ?').get(`${ch}_token_at`)?.value || 0) || null;
+  res.json({
+    verifyTokenSet: !!META_VERIFY_TOKEN,
+    instagram: { ready: igReady(), hasSecret: !!IG.appSecret, hasToken: !!tokenFor('ig'), webhook: `${base}/webhook/instagram`,
+      tokenRefreshedAt: tokenAt('ig'), ...channelState.ig },
+    threads: { ready: thReady(), hasSecret: !!TH.appSecret, hasToken: !!tokenFor('th'), username: TH.username || null,
+      webhook: `${base}/webhook/threads`, tokenRefreshedAt: tokenAt('th'), ...channelState.th },
+  });
+});
+
 // ---------- Laporan Excel ----------
 app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
   const { from, to, start, end } = rangeFromQuery(req);
@@ -1518,11 +1896,11 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
   ws.getCell('C4').font = { color: { argb: 'FF6B7280' } };
 
   const cols = [
-    ['Nama pelanggan', 22], ['Nomor WhatsApp', 18], ['Cabang', 14], ['CS yang menangani', 16], ['Label', 28],
+    ['Nama pelanggan', 22], ['Nomor / akun', 18], ['Cabang', 14], ['CS yang menangani', 16], ['Label', 28],
     ['Status tiket', 12], ['Tahap funnel', 14], ['Tanggal chat masuk', 18], ['Waktu respons pertama (menit)', 16],
     ['Reminder berikutnya', 18], ['Status booking', 13], ['Tanggal booking', 14], ['Status treatment', 14],
     ['Jenis treatment', 18], ['Tanggal treatment', 14], ['Dokter / terapis', 16], ['Catatan follow-up', 45],
-    ['Sumber', 14], ['Kode iklan', 11], ['Opt-out blast', 10],
+    ['Sumber', 14], ['Kode iklan', 11], ['Opt-out blast', 10], ['Kanal', 11], ['Suhu lead', 10],
   ];
   const header = ws.getRow(6);
   cols.forEach(([h, w], i) => {
@@ -1540,12 +1918,12 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
       .map((r) => `${fmtD.format(r.done_at)} ${r.done_by || ''}: ${r.outcome}${r.note ? ` — ${r.note}` : ''}`);
     const notes = [c.notes, ...lastNotes].filter(Boolean).join('\n');
     const row = ws.addRow([
-      c.name || '', c.phone || c.chat_id, c.branch_name || '', c.assigned_to || '', labels,
+      c.name || '', c.phone || (c.handle ? `@${c.handle}` : c.chat_id), c.branch_name || '', c.assigned_to || '', labels,
       c.status, STAGES[c.stage], fmtDT(c.first_in_at),
       c.first_reply_at ? Math.round((c.first_reply_at - c.first_in_at) / 6000) / 10 : '',
       fmtDT(c.next_reminder_at), c.booking_status, c.booking_date || '', c.treatment_status,
       c.treatment_type || '', c.treatment_date || '', c.therapist || '', notes,
-      c.source || '', c.ad_code || '', c.opted_out ? 'Ya' : '',
+      c.source || '', c.ad_code || '', c.opted_out ? 'Ya' : '', CHANNELS[c.channel] || 'WhatsApp', TEMPS[c.temp] || '',
     ]);
     row.getCell(2).numFmt = '@';
     row.getCell(17).alignment = { wrapText: true, vertical: 'top' };
@@ -1625,6 +2003,14 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
     const n = rows.filter((c) => (k === 4 ? isBooked(c) || c.stage >= 4 : c.stage >= k)).length;
     return [STAGES[k], n, pct(n, total)];
   }), 'Jumlah kumulatif: leads yang sudah mencapai tahap tersebut atau lebih jauh.');
+  block('Funnel suhu lead', ['Tahap', 'Leads', '% dari leads'], [
+    ['Semua lead (cold)', total, total ? 100 : 0],
+    ['Pernah warm', rows.filter((c) => c.temp_peak >= 2).length, pct(rows.filter((c) => c.temp_peak >= 2).length, total)],
+    ['Pernah hot', rows.filter((c) => c.temp_peak >= 3).length, pct(rows.filter((c) => c.temp_peak >= 3).length, total)],
+    ['Booking', booked, pct(booked, total)],
+    ['Datang', rows.filter((c) => c.stage >= 5).length, pct(rows.filter((c) => c.stage >= 5).length, total)],
+  ], 'Suhu tertinggi yang pernah dicapai lead. Hot: menyebut jadwal/booking atau sudah booking. Warm: tanya harga, konsultasi, atau berbalas dengan CS.');
+  block('Per kanal', groupHead('Kanal'), groupRows(group((c) => CHANNELS[c.channel] || 'WhatsApp')));
   block('Per sumber', groupHead('Sumber'), groupRows(group((c) => c.source || 'Belum diisi')));
   block('Per kode iklan', groupHead('Kode iklan'), groupRows(group((c) => c.ad_code || 'Tanpa kode')));
   block('Per cabang', groupHead('Cabang'), groupRows(group((c) => c.branch_name || 'Belum diisi')));
@@ -1649,7 +2035,9 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
 // Pekerjaan berkala
 // ======================================================================
 setInterval(blastTick, Number(process.env.BLAST_TICK_MS || 20000));
-setInterval(() => { try { noReplyJob(); } catch (e) { console.error('Reminder job:', e); } }, JOB_TICK_MS);
+setInterval(() => { try { noReplyJob(); coolingJob(); } catch (e) { console.error('Reminder job:', e); } }, JOB_TICK_MS);
+setTimeout(() => { refreshTokens().then(thFetchMe).catch(() => {}); }, 5000);
+setInterval(() => { refreshTokens().catch(() => {}); }, 12 * 3600000);
 setTimeout(() => { try { noReplyJob(); } catch (e) { console.error(e); } }, 3000);
 
 app.listen(PORT, () => console.log(`MAC Inbox jalan di port ${PORT}. Blast maksimal ${BLAST_PER_HOUR}/jam, jam ${BLAST_START_HOUR}-${BLAST_END_HOUR} WIB.`));
