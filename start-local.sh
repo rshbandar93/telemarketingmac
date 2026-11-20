@@ -5,7 +5,9 @@
 #   bash start-local.sh stop       (hentikan)
 set -euo pipefail
 cd "$(dirname "$0")"
-C="docker compose -f docker-compose.local.yml --env-file .env.local"
+# Nama proyek Docker bisa dikunci di .env.local (COMPOSE_PROJECT_NAME), supaya data tetap sama walau folder pindah.
+PROJECT="$(grep -E '^COMPOSE_PROJECT_NAME=' .env.local 2>/dev/null | head -1 | cut -d= -f2 || true)"
+C="docker compose ${PROJECT:+-p $PROJECT} -f docker-compose.local.yml --env-file .env.local"
 # Mac dengan chip Apple (M1/M2/M3/M4) butuh image WAHA versi ARM.
 if [ "$(uname -m)" = "arm64" ]; then export WAHA_IMAGE="${WAHA_IMAGE:-devlikeapro/waha:gows-arm}"; fi
 
