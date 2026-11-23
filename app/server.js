@@ -1083,6 +1083,9 @@ app.get('/clinic-logo', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.send(fs.readFileSync(f));
 });
+// Cek cepat untuk DevOps: versi aplikasi dan apakah server hidup (tanpa login).
+const APP_VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url))).version;
+app.get('/api/health', (req, res) => res.json({ ok: true, version: APP_VERSION }));
 app.get('/api/public', (req, res) => res.json({ clinic_name: getSettings().clinic_name, has_logo: getSettings().has_logo }));
 
 const loginAttempts = new Map();

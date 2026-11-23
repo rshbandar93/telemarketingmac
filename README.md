@@ -75,6 +75,8 @@ CS dan Telemarketing bisa memakai aplikasi Android supaya tidak perlu membuka br
 - **Koneksi WhatsApp tanpa restart server**: Pengaturan › Koneksi WhatsApp punya tombol *Putuskan nomor ini*, *Sambungkan / tampilkan QR*, dan *Muat ulang koneksi*, plus opsi kode tautan (tanpa scan). Status "WA gagal" otomatis dibersihkan saat menekan Sambungkan.
 - **Tampilan HP / aplikasi Android 1.2**: tab bawah (Chat, Reminder, Menu), chat layar penuh, tombol 📞 Telepon (tercatat di Riwayat), balasan cepat satu ketuk, tombol besar *Ambil tiket*, kartu reminder dengan tombol Telepon / Chat / Selesai, dan setelah menelepon langsung ditanya hasilnya.
 
+Cara memasang versi baru di server yang sudah jalan (push, upgrade Mac/VPS, APK, cek, rollback): **[UPGRADE.md](UPGRADE.md)**.
+
 ## Catatan penting
 
 - **Koneksi tidak resmi.** WAHA memakai jalur WhatsApp Web. Utamakan untuk membalas chat masuk, dan jangan menaikkan batas blast.

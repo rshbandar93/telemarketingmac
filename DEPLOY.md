@@ -10,6 +10,8 @@ Ada dua pilihan tempat menjalankan aplikasi:
 | Akses CS | Wi-Fi yang sama, atau lewat Cloudflare Tunnel | Dari mana saja lewat https://domain |
 | Cocok untuk | Uji coba / pilot 1–4 minggu | Pemakaian harian jangka panjang |
 
+Sudah terpasang dan mau update ke versi baru? Lihat **[UPGRADE.md](UPGRADE.md)**.
+
 Saran: mulai dari A untuk pilot. Pindah ke B setelah alurnya cocok. Data bisa dibawa lewat backup.
 
 ---
