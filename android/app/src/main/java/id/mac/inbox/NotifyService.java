@@ -205,7 +205,8 @@ public class NotifyService extends Service {
                     Notifier.show(this, id, "Pesan baru · " + via + name, text, chatId);
                     break;
                 case "transfer":
-                    Notifier.show(this, id, "Tiket dialihkan ke Anda · " + via + name, text, chatId);
+                    // kind "auto" = chat dibagikan otomatis oleh sistem.
+                    Notifier.show(this, id, ("auto".equals(d.optString("kind")) ? "Chat baru untuk Anda · " : "Tiket dialihkan ke Anda · ") + via + name, text, chatId);
                     break;
                 default:
                     break;

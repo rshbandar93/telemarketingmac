@@ -4,6 +4,7 @@ import http from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 3999);
 let status = process.env.MOCK_STATUS || 'WORKING';
+let authed = status === 'WORKING';
 let n = 0;
 let labelSeq = 0;
 const labels = new Map();      // id -> { id, name, color }
@@ -20,8 +21,16 @@ http.createServer((req, res) => {
     const url = decodeURIComponent(req.url.split('?')[0]).replace(/\/$/, '');
     const data = body ? JSON.parse(body) : {};
     let m;
-    if (url === '/api/sessions/default') return json(res, 200, { name: 'default', status });
-    if (url === '/api/sessions/default/start' || url === '/api/sessions') { status = 'WORKING'; return json(res, 200, {}); }
+    const me = { id: '6281200000000@c.us', pushName: 'Klinik Tiruan' };
+    if (url === '/api/sessions/default') return json(res, 200, { name: 'default', status, me: status === 'WORKING' ? me : null });
+    if (url === '/api/sessions/default/start' || url === '/api/sessions') {
+      if (status !== 'STOPPED' && url.endsWith('/start')) return json(res, 422, { error: 'already started' });
+      status = authed ? 'WORKING' : 'SCAN_QR_CODE'; return json(res, 201, {});
+    }
+    if (url === '/api/sessions/default/restart') { status = authed ? 'WORKING' : 'SCAN_QR_CODE'; return json(res, 201, {}); }
+    if (url === '/api/sessions/default/logout') { authed = false; status = 'SCAN_QR_CODE'; console.log('[sesi] logout'); return json(res, 201, {}); }
+    if (url === '/api/default/auth/request-code') return json(res, 200, { code: 'ABCD-EFGH' });
+    if (url === '/mock/scan') { authed = true; status = 'WORKING'; return json(res, 200, { status }); }
     if (url === '/api/default/auth/qr') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(PNG); }
     if (url === '/api/sendText') {
       sent.push(data);

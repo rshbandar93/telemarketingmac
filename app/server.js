@@ -102,13 +102,19 @@ const STATUS_LABELS = [
   ['Sudah Booking', 'green'], ['Sudah Treatment', 'purple'], ['Tidak Tertarik', 'red'], ['Selesai', 'gray'],
 ];
 const REMINDER_TYPES = { manual: 'Manual CS', customer_request: 'Permintaan pelanggan', no_reply: 'Belum membalas', post_treatment: 'Setelah treatment' };
-const NO_REPLY_STEPS = [['1 jam', 1], ['3 jam', 3], ['6 jam', 6], ['30 jam', 30]];
+const NO_REPLY_STEPS = [['3 jam', 3], ['6 jam', 6], ['24 jam', 24]];
+// Tahap lama (v3.2 ke bawah) yang setara, supaya reminder yang sudah dikerjakan tidak muncul lagi.
+const NO_REPLY_LEGACY = { '24 jam': '30 jam' };
 const POST_TREATMENT_STEPS = [['H+1', 1], ['H+7', 7], ['H+30', 30]];
 const REMINDER_OUTCOMES = ['Berhasil dihubungi', 'Tidak ada respons', 'Minta dihubungi lagi', 'Tidak tertarik'];
 
 const DEFAULT_SETTINGS = {
   clinic_name: 'Klinik',
   sla_minutes: '5',
+  auto_assign: '0',          // pembagian chat otomatis: 1 aktif, 0 mati
+  auto_assign_mode: 'load',  // load = beban paling ringan, rr = bergiliran rata
+  auto_assign_max: '0',      // batas chat aktif per CS (0 = tanpa batas)
+  auto_assign_online: '1',   // hanya CS yang sedang online (web atau aplikasi)
   target_response_min: '10',
   target_booking_pct: '20',
   tpl_no_reply: 'Halo {nama}, kami ingin menindaklanjuti pertanyaan sebelumnya. Apakah masih ada yang bisa kami bantu?',
@@ -221,6 +227,11 @@ addColumn('messages', 'ext_ref', 'TEXT');
 addColumn('messages', 'context', 'TEXT');
 addColumn('messages', 'status', 'TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_channel ON contacts(channel)');
+addColumn('users', 'auto_assign', 'INTEGER NOT NULL DEFAULT 1'); // ikut pembagian chat otomatis
+addColumn('users', 'on_duty', 'INTEGER NOT NULL DEFAULT 1');     // Siap terima chat / Istirahat
+addColumn('users', 'last_auto_at', 'INTEGER');
+// v3.3: tahap "1 jam" tidak dipakai lagi (rantai sekarang 3, 6, 24 jam).
+db.prepare("UPDATE reminders SET status = 'superseded', note = 'Aturan reminder diubah ke 3/6/24 jam', done_at = ? WHERE type = 'no_reply' AND status = 'pending' AND step = '1 jam'").run(Date.now());
 
 // Isi kolom waktu baru untuk data versi lama.
 db.exec(`UPDATE contacts SET
@@ -294,6 +305,10 @@ function getSettings() {
     target_response_min: Number(out.target_response_min),
     target_booking_pct: Number(out.target_booking_pct),
     tpl_no_reply: out.tpl_no_reply, tpl_h1: out.tpl_h1, tpl_h7: out.tpl_h7, tpl_h30: out.tpl_h30,
+    auto_assign: out.auto_assign === '1' ? 1 : 0,
+    auto_assign_mode: out.auto_assign_mode === 'rr' ? 'rr' : 'load',
+    auto_assign_max: Math.max(0, Number(out.auto_assign_max) || 0),
+    auto_assign_online: out.auto_assign_online === '0' ? 0 : 1,
     has_logo: fs.existsSync(path.join(DATA_DIR, 'clinic-logo')) ? 1 : 0,
   };
 }
@@ -489,13 +504,16 @@ function finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted 
   }
   if (fromMe && inserted) afterOutgoing(chatId, ts, null);
   if (!fromMe && inserted) recomputeTemp(chatId);
+  const autoTo = !fromMe && inserted ? autoAssign(chatId) : null;
   const after = q.getContact.get(chatId);
   broadcast({ type: 'chat', chatId, inbound: !fromMe, msgId: id, assignedTo: after?.assigned_to || null });
   // Webhook yang terkirim dua kali (pesan sama) tidak membunyikan HP dua kali.
   if (!fromMe && after && inserted) {
     const text = preview(body, hasMedia) || 'Pesan baru';
     const channel = after.channel || 'wa';
-    if (!after.assigned_to) {
+    if (autoTo) {
+      notifyAssigned(autoTo, after, text);
+    } else if (!after.assigned_to) {
       mobileNotify('agents', { type: 'lead', chatId, isNew, channel, name: contactLabel(after), text, ts });
     } else {
       mobileNotify(after.assigned_to, { type: 'message', chatId, channel, name: contactLabel(after), text, ts });
@@ -848,7 +866,7 @@ function createReminder({ chatId, type, step = null, anchor = null, reason, dueA
   return Number(r.lastInsertRowid);
 }
 
-// Rantai "belum membalas": 1, 3, 6, 30 jam sejak pesan CS pertama yang belum dibalas.
+// Rantai "belum membalas": 3, 6, 24 jam sejak pesan CS pertama yang belum dibalas.
 function noReplyJob() {
   const t = now();
   const rows = db.prepare(`SELECT chat_id, wait_customer_since, assigned_to, no_reply_stopped FROM contacts
@@ -859,8 +877,8 @@ function noReplyJob() {
     let target = null;
     for (const [label, h] of NO_REPLY_STEPS) if (t >= c.wait_customer_since + h * 3600000) target = [label, h];
     if (!target) continue;
-    const exists = db.prepare(`SELECT id FROM reminders WHERE chat_id = ? AND type = 'no_reply' AND anchor_ts = ? AND step = ?`)
-      .get(c.chat_id, c.wait_customer_since, target[0]);
+    const exists = db.prepare(`SELECT id FROM reminders WHERE chat_id = ? AND type = 'no_reply' AND anchor_ts = ? AND step IN (?, ?)`)
+      .get(c.chat_id, c.wait_customer_since, target[0], NO_REPLY_LEGACY[target[0]] || target[0]);
     if (exists) continue;
     db.prepare(`UPDATE reminders SET status = 'superseded', done_at = ? WHERE chat_id = ? AND type = 'no_reply'
                 AND status = 'pending'`).run(t, c.chat_id);
@@ -930,6 +948,90 @@ function agentNames() {
   return db.prepare(`SELECT u.name, r.perms FROM users u JOIN roles r ON r.id = u.role_id WHERE u.active = 1 ORDER BY u.name`).all()
     .filter((u) => { const p = JSON.parse(u.perms); return p.includes('reply') && !p.includes('manage_users'); })
     .map((u) => u.name);
+}
+// ======================================================================
+// Pembagian chat otomatis (auto-assign)
+// ======================================================================
+// Chat baru yang belum dipegang siapa pun langsung diberikan ke satu CS:
+//  - mode "load": CS dengan chat aktif (24 jam terakhir) paling sedikit;
+//  - mode "rr"  : bergiliran, CS yang paling lama tidak mendapat chat.
+// Yang ikut dibagi: pengguna aktif yang boleh membalas, "ikut dibagi" menyala,
+// status "Siap", dan (bila diatur) sedang online di web atau aplikasi Android.
+const ASSIGN_WINDOW = 24 * 3600000;
+if (!db.prepare("SELECT value FROM settings WHERE key = 'auto_assign_seeded'").get()) {
+  // Supervisor tidak ikut dibagi secara bawaan; bisa dinyalakan dari Pengaturan.
+  for (const u of db.prepare('SELECT u.id, r.perms FROM users u JOIN roles r ON r.id = u.role_id').all()) {
+    if (JSON.parse(u.perms).includes('supervise')) db.prepare('UPDATE users SET auto_assign = 0 WHERE id = ?').run(u.id);
+  }
+  setSetting('auto_assign_seeded', '1');
+}
+function isOnline(user) {
+  const n = String(user.name).toLowerCase();
+  for (const c of clients) if (String(c.user).toLowerCase() === n) return true;
+  for (const c of mobileClients) if (c.userId === user.id) return true;
+  return false;
+}
+function agentLoad(name) {
+  return db.prepare(`SELECT COUNT(*) AS n FROM contacts WHERE assigned_to = ? AND status = 'Aktif' AND last_msg_at >= ?`)
+    .get(name, now() - ASSIGN_WINDOW).n;
+}
+// Semua CS beserta status pembagian, untuk Pengaturan dan dashboard.
+function assignRoster() {
+  const names = new Set(agentNames());
+  return db.prepare(`SELECT u.id, u.name, u.branch_id, u.auto_assign, u.on_duty, u.last_auto_at FROM users u WHERE u.active = 1 ORDER BY u.name`).all()
+    .filter((u) => names.has(u.name))
+    .map((u) => ({ ...u, online: isOnline(u), load: agentLoad(u.name) }));
+}
+function pickAgent(contact) {
+  const st = getSettings();
+  let pool = assignRoster().filter((u) => u.auto_assign && u.on_duty && (!st.auto_assign_online || u.online));
+  if (st.auto_assign_max) pool = pool.filter((u) => u.load < st.auto_assign_max);
+  if (contact.branch_id) {
+    const same = pool.filter((u) => u.branch_id === contact.branch_id || !u.branch_id);
+    if (same.length) pool = same;
+  }
+  if (!pool.length) return null;
+  const older = (a, b) => (a.last_auto_at || 0) - (b.last_auto_at || 0) || a.name.localeCompare(b.name);
+  pool.sort(st.auto_assign_mode === 'rr' ? older : (a, b) => a.load - b.load || older(a, b));
+  return pool[0];
+}
+// Mengembalikan nama CS yang menerima, atau null kalau tidak dibagi.
+function autoAssign(chatId) {
+  const st = getSettings();
+  if (!st.auto_assign) return null;
+  const c = q.getContact.get(chatId);
+  if (!c || c.assigned_to || c.status !== 'Aktif' || c.opted_out) return null;
+  const agent = pickAgent(c);
+  if (!agent) return null;
+  const t = now();
+  const r = db.prepare('UPDATE contacts SET assigned_to = ?, assigned_at = ?, branch_id = COALESCE(branch_id, ?) WHERE chat_id = ? AND assigned_to IS NULL')
+    .run(agent.name, t, agent.branch_id, chatId);
+  if (!r.changes) return null;
+  db.prepare('UPDATE users SET last_auto_at = ? WHERE id = ?').run(t, agent.id);
+  db.prepare("UPDATE reminders SET assigned_to = ? WHERE chat_id = ? AND status = 'pending' AND assigned_to IS NULL").run(agent.name, chatId);
+  audit(null, 'auto_assign', chatId, agent.name, { mode: st.auto_assign_mode, load: agent.load });
+  return agent.name;
+}
+function notifyAssigned(name, c, text) {
+  // type "transfer" agar aplikasi Android versi lama tetap membunyikan notifikasi.
+  mobileNotify(name, { type: 'transfer', kind: 'auto', chatId: c.chat_id, channel: c.channel || 'wa', name: contactLabel(c), text: text || 'Chat baru untuk Anda', ts: now() });
+}
+// Antrean yang menunggu (mis. saat belum ada CS online) dibagi begitu ada CS yang siap.
+function autoAssignJob() {
+  if (!getSettings().auto_assign) return;
+  const rows = db.prepare(`SELECT chat_id FROM contacts WHERE assigned_to IS NULL AND status = 'Aktif' AND opted_out = 0
+                           AND last_in_at IS NOT NULL AND last_in_at > COALESCE(last_out_at, 0) AND last_in_at > ?
+                           ORDER BY last_in_at ASC LIMIT 50`).all(now() - 3 * 86400000);
+  let n = 0;
+  for (const { chat_id } of rows) {
+    const who = autoAssign(chat_id);
+    if (!who) break; // tidak ada CS yang bisa menerima; coba lagi di putaran berikutnya
+    const c = q.getContact.get(chat_id);
+    notifyAssigned(who, c, c.last_preview);
+    broadcast({ type: 'chat', chatId: chat_id, assignedTo: who });
+    n++;
+  }
+  return n;
 }
 const can = (req, perm) => req.u.perms.has(perm);
 const need = (...perms) => (req, res, next) => (perms.some((p) => can(req, p)) ? next() : res.status(403).json({ error: 'Anda tidak punya akses untuk ini' }));
@@ -1048,7 +1150,7 @@ app.get('/api/me', (req, res) => {
     channelReady: { wa: true, ig: igReady(), th: thReady() },
     labels: db.prepare('SELECT * FROM labels ORDER BY name').all(),
     branches: db.prepare('SELECT * FROM branches ORDER BY name').all(),
-    settings: getSettings(),
+    settings: getSettings(), onDuty: req.u.on_duty ? 1 : 0, autoAssignMe: req.u.auto_assign ? 1 : 0,
     blast: { perHour: BLAST_PER_HOUR, hours: `${BLAST_START_HOUR}-${BLAST_END_HOUR}`, cooldownDays: BLAST_COOLDOWN_DAYS, footer: BLAST_FOOTER.trim() },
   });
 });
@@ -1159,6 +1261,13 @@ app.post('/api/chats/:id/claim', need('reply'), (req, res) => {
   res.json({ ok: true });
 });
 
+// Telemarketing menekan tombol Telepon (dicatat untuk riwayat dan KPI).
+app.post('/api/chats/:id/call', need('reply'), (req, res) => {
+  const c = loadChat(req, res); if (!c) return;
+  const rid = Number(req.body?.reminderId) || null;
+  audit(req.user, 'call', c.chat_id, c.phone ? '+' + c.phone : null, rid ? { reminder: rid } : null);
+  res.json({ ok: true });
+});
 app.post('/api/chats/:id/release', (req, res) => {
   const c = loadChat(req, res); if (!c) return;
   if (!requireManage(req, res, c)) return;
@@ -1389,6 +1498,46 @@ app.post('/api/reminders/:id/:action', need('manage_reminders', 'supervise'), (r
   res.json({ ok: true });
 });
 
+// ---------- Pembagian chat otomatis ----------
+app.post('/api/me/duty', need('reply'), (req, res) => {
+  const on = req.body?.onDuty ? 1 : 0;
+  db.prepare('UPDATE users SET on_duty = ? WHERE id = ?').run(on, req.u.id);
+  audit(req.user, 'duty', null, on ? 'Siap' : 'Istirahat');
+  broadcast({ type: 'assign' });
+  if (on) setTimeout(() => { try { autoAssignJob(); } catch {} }, 200);
+  res.json({ ok: true, onDuty: on });
+});
+app.get('/api/assign', need('manage_settings', 'supervise'), (req, res) => {
+  const st = getSettings();
+  res.json({
+    enabled: st.auto_assign, mode: st.auto_assign_mode, max: st.auto_assign_max, onlineOnly: st.auto_assign_online,
+    agents: assignRoster().map(({ id, name, auto_assign, on_duty, online, load, last_auto_at }) => ({ id, name, autoAssign: auto_assign, onDuty: on_duty, online, load, lastAutoAt: last_auto_at })),
+    waiting: db.prepare(`SELECT COUNT(*) AS n FROM contacts WHERE assigned_to IS NULL AND status = 'Aktif' AND last_in_at > COALESCE(last_out_at, 0) AND last_in_at > ?`).get(now() - 3 * 86400000).n,
+  });
+});
+app.put('/api/assign', need('manage_settings'), (req, res) => {
+  const b = req.body || {}, changed = {};
+  if (b.enabled !== undefined) { setSetting('auto_assign', b.enabled ? '1' : '0'); changed.aktif = !!b.enabled; }
+  if (b.mode !== undefined) { const m = b.mode === 'rr' ? 'rr' : 'load'; setSetting('auto_assign_mode', m); changed.mode = m; }
+  if (b.max !== undefined) { const v = Math.max(0, Math.min(500, Math.floor(Number(b.max) || 0))); setSetting('auto_assign_max', v); changed.batas = v; }
+  if (b.onlineOnly !== undefined) { setSetting('auto_assign_online', b.onlineOnly ? '1' : '0'); changed.online = !!b.onlineOnly; }
+  audit(req.user, 'assign_settings', null, Object.keys(changed).join(', '), changed);
+  broadcast({ type: 'assign' });
+  const n = autoAssignJob() || 0;
+  res.json({ ok: true, assigned: n });
+});
+app.put('/api/assign/agents/:id', need('manage_settings', 'supervise'), (req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(Number(req.params.id));
+  if (!u || !agentNames().includes(u.name)) return res.status(404).json({ error: 'CS tidak ditemukan' });
+  const b = req.body || {}, changed = {};
+  if (b.autoAssign !== undefined) { db.prepare('UPDATE users SET auto_assign = ? WHERE id = ?').run(b.autoAssign ? 1 : 0, u.id); changed.ikut = !!b.autoAssign; }
+  if (b.onDuty !== undefined) { db.prepare('UPDATE users SET on_duty = ? WHERE id = ?').run(b.onDuty ? 1 : 0, u.id); changed.siap = !!b.onDuty; }
+  audit(req.user, 'assign_settings', null, u.name, changed);
+  broadcast({ type: 'assign' });
+  autoAssignJob();
+  res.json({ ok: true });
+});
+
 // ---------- Pengguna & role ----------
 app.get('/api/users', need('manage_users'), (req, res) => {
   res.json({
@@ -1414,6 +1563,7 @@ app.post('/api/users', need('manage_users'), (req, res) => {
   const branch = Number(req.body?.branchId) || null;
   if (existing) db.prepare('UPDATE users SET password_hash = ?, role_id = ?, branch_id = ?, active = 1 WHERE id = ?').run(hashPassword(pass), role.id, branch, existing.id);
   else db.prepare('INSERT INTO users (name, password_hash, role_id, branch_id, created_at) VALUES (?, ?, ?, ?, ?)').run(name, hashPassword(pass), role.id, branch, now());
+  db.prepare('UPDATE users SET auto_assign = ? WHERE name = ?').run(JSON.parse(role.perms).includes('supervise') ? 0 : 1, name);
   audit(req.user, 'user_create', null, name, { role: role.name });
   res.json({ ok: true });
 });
@@ -1704,6 +1854,8 @@ const AUDIT_TYPES = {
   reminder_reschedule: 'Menjadwalkan ulang reminder', reminder_cancel: 'Membatalkan reminder', export: 'Mengunduh laporan',
   user_create: 'Menambah pengguna', user_update: 'Mengubah pengguna', user_delete: 'Menghapus pengguna',
   device_register: 'Mendaftarkan HP Android', device_logout: 'Keluar dari HP Android',
+  call: 'Menelepon pelanggan', auto_assign: 'Dibagikan otomatis ke CS', duty: 'Mengubah status siap', assign_settings: 'Mengubah pembagian otomatis',
+  wa_logout: 'Memutus WhatsApp', wa_connect: 'Menyambungkan WhatsApp',
   role_create: 'Menambah role', role_update: 'Mengubah role', role_delete: 'Menghapus role',
   label_create: 'Menambah label', label_update: 'Mengubah label master', label_delete: 'Menghapus label', label_sync: 'Sinkron label WA',
   branch_create: 'Menambah cabang', branch_update: 'Mengubah cabang', branch_delete: 'Menghapus cabang',
@@ -1834,19 +1986,82 @@ async function blastTick() {
 }
 
 // ---------- Koneksi WhatsApp ----------
+// Semua kontrol sesi lewat API WAHA, tanpa restart container.
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waStatus() {
+  const r = await waha('GET', `/api/sessions/${WAHA_SESSION}`);
+  if (r.status === 404) return { status: 'NOT_CREATED' };
+  const s = await r.json().catch(() => ({}));
+  return { status: s.status || 'FAILED', me: s.me || null };
+}
+async function waStart() {
+  let r = await waha('POST', `/api/sessions/${WAHA_SESSION}/start`);
+  if (r.status === 404) r = await waha('POST', '/api/sessions', { name: WAHA_SESSION, start: true });
+  // 422 = sesi sudah berjalan (mis. macet di FAILED): muat ulang.
+  if (r.status === 422) r = await waha('POST', `/api/sessions/${WAHA_SESSION}/restart`);
+  return r.ok || r.status === 422;
+}
+async function waLogout() {
+  let r = await waha('POST', `/api/sessions/${WAHA_SESSION}/logout`);
+  if (r.status === 404 || r.status === 405) r = await waha('POST', '/api/sessions/logout', { name: WAHA_SESSION }); // WAHA versi lama
+  return r.ok;
+}
+// Tunggu sesi keluar dari status STARTING (maks. ~8 detik).
+async function waSettle() {
+  let s = await waStatus();
+  for (let i = 0; i < 8 && s.status === 'STARTING'; i++) { await sleepMs(1000); s = await waStatus(); }
+  return s;
+}
+
 app.get('/api/wa/status', async (req, res) => {
-  try {
-    const r = await waha('GET', `/api/sessions/${WAHA_SESSION}`);
-    if (r.status === 404) return res.json({ status: 'NOT_CREATED' });
-    const s = await r.json();
-    res.json({ status: s.status, me: s.me || null });
-  } catch { res.json({ status: 'WAHA_OFFLINE' }); }
+  try { res.json(await waStatus()); } catch { res.json({ status: 'WAHA_OFFLINE' }); }
 });
+// Sambungkan: memulai sesi sampai QR muncul. Sesi yang gagal (mis. sudah diputus dari HP)
+// dibersihkan dulu supaya QR baru bisa tampil.
 app.post('/api/wa/start', need('manage_settings'), async (req, res) => {
   try {
-    let r = await waha('POST', `/api/sessions/${WAHA_SESSION}/start`);
-    if (r.status === 404) r = await waha('POST', '/api/sessions', { name: WAHA_SESSION, start: true });
-    res.status(r.ok || r.status === 422 ? 200 : 502).json({ ok: r.ok });
+    let s = await waStatus();
+    if (s.status === 'WORKING' || s.status === 'SCAN_QR_CODE') return res.json({ ok: true, ...s });
+    if (s.status === 'FAILED') { await waLogout(); await sleepMs(800); s = await waStatus(); }
+    if (s.status !== 'SCAN_QR_CODE' && s.status !== 'WORKING') await waStart();
+    s = await waSettle();
+    audit(req.user, 'wa_connect', null, s.status);
+    broadcast({ type: 'wa', status: s.status });
+    res.json({ ok: true, ...s });
+  } catch { res.status(502).json({ error: 'WAHA tidak bisa dihubungi' }); }
+});
+// Putuskan nomor WhatsApp dari MAC Inbox, lalu siapkan QR untuk nomor berikutnya.
+app.post('/api/wa/logout', need('manage_settings'), async (req, res) => {
+  try {
+    const before = await waStatus();
+    await waLogout();
+    await sleepMs(800);
+    let s = await waStatus();
+    if (!['SCAN_QR_CODE', 'STARTING'].includes(s.status)) await waStart();
+    s = await waSettle();
+    audit(req.user, 'wa_logout', null, before.me?.id ? String(before.me.id).split('@')[0] : null);
+    broadcast({ type: 'wa', status: s.status });
+    res.json({ ok: true, ...s });
+  } catch { res.status(502).json({ error: 'WAHA tidak bisa dihubungi' }); }
+});
+app.post('/api/wa/restart', need('manage_settings'), async (req, res) => {
+  try {
+    const r = await waha('POST', `/api/sessions/${WAHA_SESSION}/restart`);
+    if (!r.ok) await waStart();
+    const s = await waSettle();
+    broadcast({ type: 'wa', status: s.status });
+    res.json({ ok: true, ...s });
+  } catch { res.status(502).json({ error: 'WAHA tidak bisa dihubungi' }); }
+});
+// Alternatif QR: kode 8 huruf yang diketik di HP (Tautkan dengan nomor telepon).
+app.post('/api/wa/pair-code', need('manage_settings'), async (req, res) => {
+  const phone = String(req.body?.phone || '').replace(/\D/g, '').replace(/^0/, '62');
+  if (phone.length < 9) return res.status(400).json({ error: 'Isi nomor WhatsApp klinik, mis. 62812xxxx' });
+  try {
+    const r = await waha('POST', `/api/${WAHA_SESSION}/auth/request-code`, { phoneNumber: phone });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.code) return res.status(502).json({ error: 'Kode tidak tersedia. Pakai QR saja.' });
+    res.json({ code: j.code });
   } catch { res.status(502).json({ error: 'WAHA tidak bisa dihubungi' }); }
 });
 app.get('/api/wa/qr', need('manage_settings'), async (req, res) => {
@@ -2035,7 +2250,7 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
 // Pekerjaan berkala
 // ======================================================================
 setInterval(blastTick, Number(process.env.BLAST_TICK_MS || 20000));
-setInterval(() => { try { noReplyJob(); coolingJob(); } catch (e) { console.error('Reminder job:', e); } }, JOB_TICK_MS);
+setInterval(() => { try { noReplyJob(); coolingJob(); autoAssignJob(); } catch (e) { console.error('Reminder job:', e); } }, JOB_TICK_MS);
 setTimeout(() => { refreshTokens().then(thFetchMe).catch(() => {}); }, 5000);
 setInterval(() => { refreshTokens().catch(() => {}); }, 12 * 3600000);
 setTimeout(() => { try { noReplyJob(); } catch (e) { console.error(e); } }, 3000);

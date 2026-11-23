@@ -97,7 +97,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        web.onResume();
+        // Kembali dari aplikasi Telepon: halaman menanyakan hasil panggilan.
+        if (webLoaded) web.evaluateJavascript("window.macResumed&&window.macResumed()", null);
         refresh();
+    }
+
+    @Override
+    protected void onPause() {
+        web.onPause();
+        super.onPause();
     }
 
     @Override
@@ -112,7 +121,7 @@ public class MainActivity extends Activity {
         if (web.getVisibility() != View.VISIBLE || !webLoaded) { moveTaskToBack(true); return; }
         // Di layar percakapan: kembali ke daftar chat. Di daftar: keluar ke layar utama HP.
         web.evaluateJavascript(
-                "(function(){var b=document.getElementById('backBtn');" +
+                "(function(){if(window.macBack)return window.macBack()?1:0;var b=document.getElementById('backBtn');" +
                 "if(document.body.classList.contains('in-chat')&&b){b.click();return 1}return 0})()",
                 v -> { if (!"1".equals(v)) moveTaskToBack(true); });
     }

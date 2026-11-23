@@ -56,7 +56,9 @@
   .side .foot { margin-top: auto; padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
   .side .who { font-size: 13px; }
   .side .who b { display: block; }
-  .main { display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .main > .view { flex: 1 1 0; min-height: 0; }
+  #viewInbox { grid-template-rows: minmax(0, 1fr); }
   #banner { background: #fff4e5; color: #8a4b08; padding: 8px 16px; border-bottom: 1px solid #f3d9b1; display: flex; gap: 12px; align-items: center; cursor: pointer; }
   #banner b { color: var(--danger); }
   .view { min-height: 0; min-width: 0; }
@@ -67,7 +69,7 @@
   .dot.ok { background: #16a34a; } .dot.bad { background: var(--danger); } .dot.wait { background: #f59e0b; }
 
   /* Inbox */
-  #viewInbox { display: grid; grid-template-columns: 350px 1fr 320px; height: 100%; }
+  #viewInbox { display: grid; grid-template-columns: 350px 1fr 320px; }
   #viewInbox > * { min-width: 0; }
   #list { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
   .tabs { display: flex; border-bottom: 1px solid var(--line); overflow-x: auto; }
@@ -171,6 +173,7 @@
   .toolbar { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
   .toolbar label { font-size: 12px; color: var(--muted); display: grid; gap: 3px; }
   .toolbar input, .toolbar select { width: auto; }
+  .toolbar label.switch { display: inline-flex; color: var(--text); font-size: 13px; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .seg button { border: 0; border-radius: 0; background: #fff; }
   .seg button.active { background: var(--navy); color: #fff; }
@@ -201,28 +204,138 @@
     .twocol { grid-template-columns: 1fr; }
     .form-grid { grid-template-columns: 1fr 1fr; }
   }
+  /* Saklar & status siap */
+  .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
+  .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .switch .tr { width: 38px; height: 22px; border-radius: 11px; background: #cbd5e1; position: relative; transition: background .15s; flex-shrink: 0; }
+  .switch .tr::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+  .switch input:checked + .tr { background: var(--good); }
+  .switch input:checked + .tr::after { left: 19px; }
+  .switch input:disabled + .tr { opacity: .5; }
+  .duty { border-radius: 16px; padding: 5px 12px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .duty.on { background: #dcfce7; border-color: #86efac; color: #166534; }
+  .duty.off { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }
+  .wa-num { font-size: 13px; }
+  .wa-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pair { display: grid; gap: 6px; border-top: 1px dashed var(--line); padding-top: 10px; }
+  .pair .code { font: 600 26px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .12em; text-align: center; color: var(--navy); background: var(--gold-soft); border-radius: 8px; padding: 8px; }
+  .modal .done { text-align: center; color: var(--good); font-weight: 600; font-size: 15px; }
+
+  /* Elemen khusus HP (disembunyikan di layar besar) */
+  #mtop, #tabbar, #quickChips, .m-only { display: none; }
+  @media (max-width: 860px) { .d-only { display: none !important; } #convHead #detailBtn { border: 0; background: var(--accent-soft); color: var(--navy); width: 42px; height: 42px; border-radius: 50%; padding: 0; font-size: 18px; flex-shrink: 0; } }
+  .avatar { display: none; }
+
   @media (max-width: 860px) {
-    #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-    aside.side { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); }
-    .side .brand { border: 0; padding: 6px 10px; order: 1; }
-    .side .brand img.mac { width: 56px; }
-    .side .brand .clinic { display: none; }
-    .side .foot { order: 2; margin: 0 0 0 auto; border: 0; display: flex; gap: 6px; padding: 6px 8px; }
-    .side .foot button { white-space: nowrap; padding: 5px 8px; font-size: 12px; }
-    #waText { display: none; }
-    .side .who { display: none; }
-    .side nav { order: 3; width: 100%; display: flex; flex-wrap: nowrap; overflow-x: auto; padding: 2px 6px 6px; border-top: 1px solid var(--line); }
-    .side nav button { white-space: nowrap; padding: 7px 10px; flex-shrink: 0; font-size: 13px; }
-    .side nav button .ic { display: none; }
-    #banner { font-size: 12px; padding: 6px 10px; flex-wrap: wrap; gap: 4px 8px; }
+    html, body { font-size: 15px; }
+    #app { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); height: 100dvh; }
+    aside.side { display: none; }
+    .m-only { display: revert; }
+    button { padding: 9px 12px; border-radius: 10px; }
+    button.small { padding: 7px 10px; font-size: 13px; }
+    input, select, textarea { padding: 10px; border-radius: 10px; font-size: 16px; } /* 16px: HP tidak auto-zoom */
+
+    /* Header atas */
+    #mtop { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); min-height: 52px; }
+    #mtop img { width: 30px; height: 30px; }
+    #mtop .t { font-weight: 700; color: var(--navy); font-size: 17px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #mtop .wa { border: 0; background: none; padding: 6px; }
+    body.in-chat #mtop { display: none; }
+
+    /* Tab bawah */
+    .main { padding-bottom: calc(62px + env(safe-area-inset-bottom)); }
+    body.in-chat .main { padding-bottom: 0; }
+    #tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; background: var(--panel); border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+    #tabbar button { flex: 1; border: 0; background: none; display: grid; justify-items: center; gap: 1px; padding: 6px 2px; font-size: 11px; color: var(--muted); position: relative; border-radius: 10px; }
+    #tabbar button .i { font-size: 21px; line-height: 1; }
+    #tabbar button.active { color: var(--navy); font-weight: 700; background: var(--accent-soft); }
+    #tabbar .nb { position: absolute; top: 2px; left: 54%; background: var(--danger); color: #fff; border-radius: 10px; font-size: 11px; padding: 0 6px; font-weight: 600; }
+    body.in-chat #tabbar { display: none; }
+    #banner { font-size: 13px; padding: 8px 12px; flex-wrap: wrap; gap: 4px 8px; }
+    body.in-chat #banner { display: none; }
+
+    /* Daftar chat */
     #viewInbox { grid-template-columns: 1fr; }
     body.in-chat #list { display: none; } body:not(.in-chat) #conv { display: none; }
-    .back { display: inline-block; }
-    .msg { max-width: 85%; }
-    #composer { grid-template-columns: 1fr; }
-    #composer .side2 { grid-template-columns: 1fr auto; }
+    .tabs button { padding: 12px 8px; font-size: 14px; }
+    .filters { grid-template-columns: 1fr auto; padding: 8px 10px; }
+    .filters input { grid-column: 1; }
+    .filters select { display: none; }
+    .filters.open select:not(.hidden) { display: block; grid-column: 1 / -1; }
+    .filters .m-only { grid-column: 2; grid-row: 1; }
+    .chat { grid-template-columns: 44px 1fr auto; padding: 12px; gap: 2px 10px; }
+    .chat .avatar { display: grid; place-items: center; grid-row: 1 / span 3; width: 44px; height: 44px; border-radius: 50%; background: var(--accent-soft); color: var(--navy); font-weight: 700; font-size: 16px; }
+    .chat .avatar.hot { background: #fee2e2; color: #b91c1c; } .chat .avatar.warm { background: #ffedd5; color: #c2410c; }
+    .chat .name { font-size: 15px; }
+    .chat .phone { display: none; }
+    .chat .prev, .chat .chips { grid-column: 2 / -1; }
+    .chat .chips .lbl, .chat .chips .badge.branch { display: none; }
+
+    /* Percakapan layar penuh */
+    #convHead { padding: 8px 10px; gap: 6px; flex-wrap: nowrap; position: sticky; top: 0; z-index: 2; }
+    #convHead .who { min-width: 0; }
+    #convHead .who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+    #convHead .who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #convHead #transferSel, #convHead #releaseBtn, #convHead #cOwner, #convHead #claimBtn, #convHead #cSlaTimer { display: none !important; }
+    .back { display: inline-grid; place-items: center; border: 0; background: none; font-size: 22px; padding: 4px 8px; }
+    .iconbtn { border: 0; background: var(--accent-soft); color: var(--navy); width: 42px; height: 42px; border-radius: 50%; padding: 0; font-size: 18px; display: inline-grid; place-items: center; flex-shrink: 0; text-decoration: none; }
+    .iconbtn.call { background: #dcfce7; color: #166534; }
+    #msgs { padding: 10px; }
+    .msg { max-width: 86%; font-size: 15px; }
+    #composer { grid-template-columns: 1fr auto; padding: 8px; gap: 8px; align-items: end; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+    #composer textarea { height: 46px; min-height: 46px; max-height: 140px; border-radius: 22px; padding: 11px 14px; }
+    #composer .side2 { display: block; }
+    #composer .side2 select, #composer .side2 button:not(#sendBtn) { display: none; }
+    #sendBtn { width: 46px; height: 46px; border-radius: 50%; padding: 0; font-size: 0; }
+    #sendBtn::after { content: '➤'; font-size: 19px; }
+    #quickChips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 8px 0; background: var(--panel); border-top: 1px solid var(--line); scrollbar-width: none; }
+    #quickChips::-webkit-scrollbar { display: none; }
+    #quickChips button { white-space: nowrap; border-radius: 16px; padding: 6px 12px; font-size: 13px; flex-shrink: 0; background: var(--gold-soft); border-color: #ead9b5; color: #6b4e17; }
+    body:not(.can-type) #quickChips { display: none; }
+    #mClaim { display: none; }
+    body.need-claim #lockNotice { display: none !important; }
+    body.need-claim #mClaim { display: block; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
+    #mClaim button { width: 100%; padding: 14px; font-size: 16px; font-weight: 600; border-radius: 12px; }
+    .notice { font-size: 13px; }
+
+    /* Detail sebagai lembar penuh */
+    #detail.show { width: 100vw; height: 100dvh; }
+    #detail .tabs { flex-shrink: 0; }
+    #detail .tabs button { padding: 14px 8px; }
+    #detail .body { padding: 14px 14px 40px; }
+    .m-actions { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+    .m-actions .row > * { flex: 1; }
+
+    /* Reminder untuk telemarketing */
     .page { padding: 12px; }
+    .page-inner { gap: 12px; }
+    #viewReminder .toolbar { display: none; }
+    #viewReminder .toolbar.open { display: flex; }
+    #viewReminder .toolbar label { flex: 1 1 140px; }
+    #viewReminder .toolbar input, #viewReminder .toolbar select { width: 100%; }
+    .rem { padding: 14px; border-radius: 14px; gap: 10px; }
+    .rem .top b { font-size: 16px; }
+    .rem .info { grid-template-columns: 1fr 1fr; }
+    .rem .info > div.m-hide { display: none; }
+    .rem .bigacts { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .rem .bigacts button, .rem .bigacts a { padding: 12px 6px; font-size: 14px; font-weight: 600; border-radius: 12px; text-align: center; text-decoration: none; }
+    .rem .bigacts a.call { background: #16a34a; color: #fff; border: 1px solid #16a34a; }
+    .rem .moreacts { display: flex; gap: 8px; flex-wrap: wrap; }
+    .rem .moreacts > * { flex: 1; }
+    .rem textarea { font-size: 15px; }
+
+    /* Lainnya */
     .form-grid, .grid2 { grid-template-columns: 1fr; }
+    .twocol { grid-template-columns: 1fr; }
+    .toolbar > * { flex: 1 1 auto; }
+    .toast { left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); text-align: center; }
+    .modal .box { width: 100vw; max-height: 92dvh; border-radius: 18px 18px 0 0; align-self: end; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+    .modal { place-items: end center; }
+    .sheet-list { display: grid; gap: 4px; }
+    .sheet-list button { text-align: left; border: 0; background: none; padding: 14px 10px; font-size: 16px; border-radius: 10px; display: flex; gap: 12px; align-items: center; }
+    .sheet-list button:active { background: var(--accent-soft); }
+    .sheet-who { display: flex; align-items: center; gap: 12px; padding: 4px 4px 12px; border-bottom: 1px solid var(--line); }
+    .sheet-who .avatar { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--navy); color: #fff; font-weight: 700; font-size: 18px; }
   }
   /* Di dalam aplikasi Android: notifikasi diurus HP, tombol suara tidak dipakai. */
   .in-app #soundBtn { display: none !important; }
@@ -257,6 +370,7 @@
       <button data-view="Audit" data-perm="view_audit"><span class="ic">🧾</span>Riwayat aktivitas</button>
     </nav>
     <div class="foot">
+      <button id="dutyBtn" class="duty hidden" title="Status penerimaan chat otomatis"></button>
       <button id="waBtn" title="Status koneksi WhatsApp"><span class="dot" id="waDot"></span> <span id="waText">WA</span></button>
       <button id="soundBtn" title="Suara notifikasi"></button>
       <div class="who"><b id="meName"></b><span class="muted" id="meRole"></span></div>
@@ -265,6 +379,7 @@
   </aside>
 
   <div class="main">
+    <header id="mtop"><img src="/mac-mark.png" alt="MAC"><span class="t" id="mtTitle">Inbox</span><button id="dutyBtnM" class="duty hidden"></button><button class="wa hidden" id="waBtnM" title="Koneksi WhatsApp"><span class="dot" id="waDotM"></span></button></header>
     <div id="banner" class="hidden"></div>
 
     <!-- ===== INBOX ===== -->
@@ -278,6 +393,7 @@
         </div>
         <div class="filters">
           <input id="search" placeholder="Cari nama, nomor, @akun, kode iklan, catatan">
+          <button type="button" class="m-only" id="filterToggle">Filter</button>
           <select id="labelFilter"></select>
           <select id="branchFilter"></select>
           <select id="tempFilter"><option value="">Semua suhu</option><option value="hot">Hot</option><option value="warm">Warm</option><option value="cold">Cold</option></select>
@@ -297,10 +413,13 @@
           <button class="primary hidden" id="claimBtn">Ambil tiket</button>
           <select id="transferSel" class="hidden" style="width:auto"></select>
           <button class="hidden" id="releaseBtn">Lepas</button>
-          <button id="detailBtn">Detail</button>
+          <a class="iconbtn call m-only hidden" id="callBtn" href="#" title="Telepon pelanggan">📞</a>
+          <button id="detailBtn" title="Detail pelanggan"><span class="d-only">Detail</span><span class="m-only">ⓘ</span></button>
         </div>
         <div id="msgs" class="hidden"></div>
         <div class="notice hidden" id="lockNotice"></div>
+        <div id="mClaim"><button class="primary" id="mClaimBtn" type="button">Ambil tiket &amp; mulai balas</button></div>
+        <div id="quickChips"></div>
         <form id="composer" class="hidden">
           <div class="pubnote hidden" id="pubNote"></div>
           <textarea id="text" placeholder="Tulis balasan… (Enter kirim, Shift+Enter baris baru)"></textarea>
@@ -318,6 +437,7 @@
           <button id="detailClose" type="button" style="flex:0">✕</button>
         </div>
         <div class="body" id="dProfile">
+          <div class="m-actions m-only" id="mTicketActions"></div>
           <label>Label <div id="fLabels"></div></label>
           <div class="grid2">
             <label>Nama <input id="fName"></label>
@@ -368,7 +488,7 @@
     <!-- ===== REMINDER ===== -->
     <main id="viewReminder" class="view page hidden">
       <div class="page-inner">
-        <div class="row"><h2>Perlu Di-reminder</h2><span class="spacer"></span>
+        <div class="row"><h2 class="d-only">Perlu Di-reminder</h2><span class="spacer"></span><button class="m-only small" id="remFilterToggle" type="button">Filter</button>
           <div class="seg hidden" id="remScope"><button data-scope="mine" class="active">Saya</button><button data-scope="all">Tim</button></div>
         </div>
         <div class="tabs" id="remTabs" style="background:#fff; border:1px solid var(--line); border-radius:8px">
@@ -493,10 +613,24 @@
           </div>
           <div class="stat">Warna timer: sampai batas SLA normal, lewat SLA kuning (peringatan), lewat 15 menit oranye (prioritas), lewat 30 menit merah (kritis).</div>
         </div>
+        <div class="card" id="assignCard">
+          <div class="row"><h2>Pembagian chat otomatis</h2><span class="spacer"></span>
+            <label class="switch"><input type="checkbox" id="asOn"><span class="tr"></span><span id="asOnText">Mati</span></label></div>
+          <div class="stat">Chat baru yang belum dipegang siapa pun langsung diberikan ke satu CS, jadi tidak ada yang berebut atau menumpuk. CS bisa menekan <b>Istirahat</b> supaya tidak menerima chat baru. Kalau tidak ada CS yang siap, chat tetap masuk ke "Belum diambil" dan dibagi begitu ada CS yang siap.</div>
+          <div class="toolbar">
+            <label>Cara membagi
+              <span class="seg" id="asMode"><button type="button" data-mode="load">Beban paling ringan</button><button type="button" data-mode="rr">Bergiliran rata</button></span></label>
+            <label>Maks. chat aktif per CS <input type="number" min="0" max="500" id="asMax" style="width:120px" placeholder="0 = tanpa batas"></label>
+            <label class="switch" style="align-self:center"><input type="checkbox" id="asOnline"><span class="tr"></span>Hanya CS yang sedang online</label>
+          </div>
+          <div class="stat" id="asModeHelp"></div>
+          <div class="tablewrap"><table class="grid" id="asTable"></table></div>
+          <div class="stat" id="asInfo"></div>
+        </div>
         <div class="card">
           <h2>Template reminder</h2>
           <div class="stat">Bisa memakai {nama}, {treatment}, {tanggal}, {terapis}, {cabang}, {klinik}. CS bisa mengedit sebelum mengirim.</div>
-          <label class="stat">Pelanggan belum membalas (1 / 3 / 6 / 30 jam) <textarea id="sTplNoReply" rows="2"></textarea></label>
+          <label class="stat">Pelanggan belum membalas (3 / 6 / 24 jam) <textarea id="sTplNoReply" rows="2"></textarea></label>
           <label class="stat">H+1 setelah treatment <textarea id="sTplH1" rows="2"></textarea></label>
           <label class="stat">H+7 setelah treatment <textarea id="sTplH7" rows="2"></textarea></label>
           <label class="stat">H+30 setelah treatment <textarea id="sTplH30" rows="2"></textarea></label>
@@ -515,7 +649,13 @@
         </div>
         <div class="card">
           <h2>Koneksi WhatsApp</h2>
-          <div class="row"><span class="dot" id="sWaDot"></span><span id="sWaText"></span><span class="spacer"></span><button id="sWaOpen">Buka QR / sambungkan ulang</button></div>
+          <div class="row"><span class="dot" id="sWaDot"></span><b id="sWaText"></b><span class="wa-num muted" id="sWaNum"></span></div>
+          <div class="wa-actions">
+            <button class="primary" id="sWaConnect">Sambungkan / tampilkan QR</button>
+            <button class="danger" id="sWaLogout">Putuskan nomor ini</button>
+            <button id="sWaRestart">Muat ulang koneksi</button>
+          </div>
+          <div class="stat">Ganti nomor atau scan ulang: klik <b>Putuskan nomor ini</b>, lalu scan QR baru. Tidak perlu restart server. Chat, label, dan pengguna tetap tersimpan.</div>
         </div>
         <div class="card">
           <h2>Kanal Instagram & Threads</h2>
@@ -541,15 +681,23 @@
       </div>
     </main>
   </div>
+  <nav id="tabbar"></nav>
 </section>
 
 <div class="modal hidden" id="waModal">
   <div class="box">
     <b>Koneksi WhatsApp</b>
     <div id="waModalStatus" class="stat"></div>
+    <div class="done hidden" id="waDone"></div>
     <img id="qrImg" alt="QR WhatsApp" class="qr hidden">
-    <div class="stat">Di HP: WhatsApp Business → Perangkat tertaut → Tautkan perangkat → scan QR ini.</div>
-    <div class="row" style="justify-content:flex-end"><button id="waStartBtn">Mulai / muat ulang sesi</button><button id="waCloseBtn">Tutup</button></div>
+    <div class="stat" id="qrHelp">Di HP klinik: WhatsApp Business → ⋮ → Perangkat tertaut → Tautkan perangkat → scan QR ini. QR diperbarui otomatis.</div>
+    <div class="pair hidden" id="pairBox">
+      <div class="stat">Tidak bisa scan (mis. HP klinik yang sedang dipakai membuka halaman ini)? Pakai kode: di HP pilih <b>Tautkan dengan nomor telepon</b>, lalu ketik kode berikut.</div>
+      <div class="row"><input id="pairPhone" placeholder="Nomor WA klinik, mis. 62812xxxx" inputmode="tel" style="flex:1"><button id="pairBtn">Minta kode</button></div>
+      <div class="code hidden" id="pairCode"></div>
+    </div>
+    <div class="error" id="waErr"></div>
+    <div class="row" style="justify-content:flex-end"><button id="waLogoutBtn" class="danger hidden">Putuskan nomor ini</button><button id="waStartBtn">Buat QR baru</button><button id="waCloseBtn">Tutup</button></div>
   </div>
 </div>
 <div class="modal hidden" id="qrModal">
@@ -568,6 +716,8 @@ const $ = (id) => document.getElementById(id);
 const state = { me: null, meta: null, perms: new Set(), view: null, filter: 'unassigned', current: null, contact: null, quick: [],
   labels: [], branches: [], clockOffset: 0, remTab: 'today', remScope: 'mine', pendingDraft: null, summary: {} };
 const can = (p) => p.split(',').some((x) => state.perms.has(x.trim()));
+const isMobile = () => matchMedia('(max-width: 860px)').matches;
+const initials = (t) => String(t || '?').replace(/^[@+]/, '').trim().slice(0, 1).toUpperCase() || '?';
 
 // ---------- Utilitas ----------
 async function api(path, opts = {}) {
@@ -703,6 +853,8 @@ async function refreshSummary() {
   const nb = (id, n) => { $(id).textContent = n; $(id).classList.toggle('hidden', !n); };
   nb('nbInbox', pending);
   nb('nbRem', s.remindersDue);
+  const tb = (k, n) => { const b = document.querySelector(`#tabbar [data-tab="${k}"] .nb`); if (b) { b.textContent = n; b.classList.toggle('hidden', !n); } };
+  tb('Inbox', pending); tb('Reminder', s.remindersDue);
   const parts = [];
   if (can('reply') && s.unassigned) parts.push(el('span', {}, el('b', {}, String(s.unassigned)), ' chat belum diambil'));
   if (can('reply') && s.myUnread) parts.push(el('span', {}, el('b', {}, String(s.myUnread)), ' tiket Anda punya pesan baru'));
@@ -734,11 +886,60 @@ $('logoutBtn').onclick = async () => {
 };
 
 // ---------- Navigasi ----------
+const VIEW_TITLES = { Inbox: 'Chat', Reminder: 'Perlu Di-reminder', Dashboard: 'Dashboard', Blast: 'Blast', Users: 'Pengguna & Role', Settings: 'Pengaturan', Audit: 'Riwayat aktivitas' };
+const VIEW_ICONS = { Inbox: '💬', Reminder: '⏰', Dashboard: '📊', Blast: '📣', Users: '👥', Settings: '⚙️', Audit: '🧾' };
+// Tab bawah di HP: Chat, Reminder, (Dashboard), dan Menu untuk sisanya.
+function buildTabbar() {
+  const bar = $('tabbar');
+  bar.innerHTML = '';
+  const views = [...document.querySelectorAll('#nav button')].filter((b) => !b.classList.contains('hidden')).map((b) => b.dataset.view);
+  const main = views.filter((v) => ['Inbox', 'Reminder', 'Dashboard'].includes(v)).slice(0, 3);
+  for (const v of main) bar.append(el('button', { 'data-tab': v, onclick: () => showView(v) }, el('span', { class: 'i' }, VIEW_ICONS[v]), v === 'Inbox' ? 'Chat' : v === 'Reminder' ? 'Reminder' : VIEW_TITLES[v], el('span', { class: 'nb hidden' })));
+  bar.append(el('button', { 'data-tab': 'menu', onclick: () => openMenuSheet(views.filter((v) => !main.includes(v))) }, el('span', { class: 'i' }, '☰'), 'Menu'));
+}
+function openMenuSheet(rest) {
+  const close = () => $('dlg').classList.add('hidden');
+  const item = (icon, label, fn) => el('button', { onclick: () => { close(); fn(); } }, el('span', {}, icon), label);
+  const box = $('dlgBox');
+  box.innerHTML = '';
+  box.append(
+    el('div', { class: 'sheet-who' }, el('span', { class: 'avatar' }, initials(state.me)), el('div', {}, el('b', {}, state.me), el('div', { class: 'stat' }, state.meta.role))),
+    dutyVisible() ? el('label', { class: 'switch', style: 'padding:10px 4px; font-size:15px' }, el('input', { type: 'checkbox', ...(state.meta.onDuty ? { checked: '' } : {}), onchange: (e) => setDuty(e.target.checked) }), el('span', { class: 'tr' }), 'Siap menerima chat baru') : null,
+    el('div', { class: 'sheet-list' },
+      rest.map((v) => item(VIEW_ICONS[v], VIEW_TITLES[v], () => showView(v))),
+      can('manage_settings') ? item('📶', 'Koneksi WhatsApp', () => $('waBtn').click()) : null,
+      !IN_APP ? item(state.soundOn ? '🔔' : '🔕', 'Suara notifikasi', () => $('soundBtn').click()) : null,
+      item('🚪', 'Keluar', () => $('logoutBtn').click())),
+    el('button', { onclick: close }, 'Tutup'));
+  $('dlg').classList.remove('hidden');
+}
+$('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').classList.add('hidden'); });
+
+// ---------- Status siap (pembagian otomatis) ----------
+const dutyVisible = () => can('reply') && state.meta?.settings?.auto_assign && state.meta?.autoAssignMe;
+function renderDuty() {
+  const vis = dutyVisible(), on = !!state.meta?.onDuty;
+  for (const id of ['dutyBtn', 'dutyBtnM']) {
+    $(id).classList.toggle('hidden', !vis);
+    $(id).className = `duty ${on ? 'on' : 'off'}` + (vis ? '' : ' hidden');
+    $(id).textContent = on ? '● Siap' : '⏸ Istirahat';
+    $(id).title = on ? 'Anda menerima chat baru otomatis. Klik untuk istirahat.' : 'Anda tidak menerima chat baru. Klik kalau sudah siap.';
+  }
+}
+async function setDuty(on) {
+  try { const r = await api('/api/me/duty', { method: 'POST', body: { onDuty: on } }); state.meta.onDuty = r.onDuty; renderDuty(); toast(on ? 'Siap: chat baru akan dibagikan ke Anda' : 'Istirahat: Anda tidak menerima chat baru'); }
+  catch (e) { alert(e.message); }
+}
+$('dutyBtn').onclick = $('dutyBtnM').onclick = () => setDuty(!state.meta.onDuty);
+
 document.querySelectorAll('#nav button').forEach((b) => b.onclick = () => showView(b.dataset.view));
 function showView(v) {
   state.view = v;
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   for (const n of ['Inbox', 'Reminder', 'Dashboard', 'Blast', 'Users', 'Settings', 'Audit']) $('view' + n).classList.toggle('hidden', n !== v);
+  document.querySelectorAll('#tabbar [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === v));
+  $('mtTitle').textContent = VIEW_TITLES[v] || v;
+  if (v !== 'Inbox') document.body.classList.remove('in-chat');
   ({ Inbox: loadChats, Reminder: loadReminders, Dashboard: loadDashboard, Blast: loadBlasts, Users: loadUsers, Settings: loadSettings, Audit: loadAudit })[v]?.();
 }
 
@@ -749,6 +950,7 @@ function setFilter(f) {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x.dataset.filter === f));
   loadChats();
 }
+$('filterToggle').onclick = () => $('filterToggle').parentElement.classList.toggle('open');
 let searchTimer;
 $('search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadChats, 250); };
 ['labelFilter', 'branchFilter', 'agentFilter', 'tempFilter', 'channelFilter'].forEach((id) => $(id).onchange = loadChats);
@@ -771,10 +973,11 @@ async function loadChats() {
     if (c.unread && (c.assigned_to === state.me || !c.assigned_to)) chips.push(el('span', { class: 'badge unread' }, String(c.unread)));
     if (c.assigned_to && c.assigned_to !== state.me) chips.push(el('span', { class: 'badge owner' }, c.assigned_to));
     if (c.status !== 'Aktif') chips.push(el('span', { class: 'badge' }, c.status));
-    if (c.branch_name) chips.push(el('span', { class: 'badge' }, c.branch_name));
+    if (c.branch_name) chips.push(el('span', { class: 'badge branch' }, c.branch_name));
     for (const id of (c.label_ids ? String(c.label_ids).split(',') : [])) { const l = labelById(id); if (l) chips.push(labelChip(l)); }
     if (c.next_reminder_at) chips.push(el('span', { class: 'badge', title: 'Reminder berikutnya' }, `⏰ ${shortWhen(c.next_reminder_at)}`));
     box.append(el('div', { class: 'chat' + (state.current === c.chat_id ? ' active' : ''), onclick: () => openChat(c.chat_id) },
+      el('div', { class: `avatar ${c.temp || ''}` }, initials(displayName(c))),
       el('div', { class: 'name' }, displayName(c)), el('div', { class: 'time' }, shortWhen(c.last_msg_at)),
       el('div', { class: 'phone' }, phoneText(c)), el('div', { class: 'prev' }, c.last_preview || ''), el('div', { class: 'chips' }, chips)));
   }
@@ -818,6 +1021,12 @@ async function loadConversation(scroll) {
   fillSelect($('transferSel'), targets.map((a) => [a, a]), mine ? 'Alihkan ke…' : 'Serahkan ke…');
   $('transferSel').value = '';
   $('composer').classList.toggle('hidden', !mine);
+  document.body.classList.toggle('can-type', mine);
+  document.body.classList.toggle('need-claim', !c.assigned_to && can('reply'));
+  const tel = chOf(c) === 'wa' && c.phone ? `tel:+${c.phone}` : null;
+  $('callBtn').classList.toggle('hidden', !tel);
+  if (tel) $('callBtn').href = tel;
+  renderQuickChips();
   const ch = chOf(c);
   const sinceIn = nowS() - (c.last_in_at || 0);
   let note = '', cls = 'pubnote', block = false;
@@ -827,7 +1036,7 @@ async function loadConversation(scroll) {
   $('pubNote').textContent = note; $('pubNote').className = cls + (note ? '' : ' hidden');
   $('text').maxLength = ch === 'th' ? 500 : ch === 'ig' ? 1000 : 4000;
   $('text').disabled = block; $('sendBtn').disabled = block;
-  $('text').placeholder = ch === 'th' ? 'Tulis balasan publik di Threads…' : ch === 'ig' ? 'Tulis balasan DM Instagram… (Enter kirim)' : 'Tulis balasan… (Enter kirim, Shift+Enter baris baru)';
+  $('text').placeholder = isMobile() ? (ch === 'th' ? 'Balasan publik Threads…' : 'Tulis balasan…') : ch === 'th' ? 'Tulis balasan publik di Threads…' : ch === 'ig' ? 'Tulis balasan DM Instagram… (Enter kirim)' : 'Tulis balasan… (Enter kirim, Shift+Enter baris baru)';
   $('lockNotice').classList.toggle('hidden', mine);
   $('lockNotice').textContent = c.assigned_to ? `Tiket ini dipegang ${c.assigned_to}. ${manage ? 'Anda bisa mengubah data, label, dan menyerahkan tiket.' : 'Anda hanya bisa membaca.'}`
     : can('reply') ? 'Klik "Ambil tiket" untuk mulai membalas.' : 'Tiket belum diambil CS.';
@@ -857,6 +1066,41 @@ async function loadConversation(scroll) {
   renderContactReminders(reminders, c);
 }
 
+$('mClaimBtn').onclick = () => $('claimBtn').click();
+$('callBtn').onclick = () => logCall(state.current);
+// Telepon dicatat di riwayat (KPI telemarketing). Setelah kembali dari panggilan, tanyakan hasilnya.
+let pendingCall = null;
+function logCall(chatId, reminderId) {
+  api(`/api/chats/${encodeURIComponent(chatId)}/call`, { method: 'POST', body: { reminderId: reminderId || null } }).catch(() => {});
+  pendingCall = { chatId, reminderId, at: Date.now() };
+}
+function afterCall() {
+  if (!pendingCall) return;
+  const p = pendingCall; pendingCall = null;
+  if (Date.now() - p.at < 3000) return; // dialer tidak jadi dibuka
+  if (p.reminderId) completeReminderDialog(p.reminderId);
+  else toast('Jangan lupa catat hasil telepon di Detail › Catatan');
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') afterCall(); });
+window.macResumed = afterCall;
+// Tombol kembali Android: tutup dialog → lembar detail → percakapan → kembali ke Chat.
+window.macBack = () => {
+  for (const id of ['dlg', 'waModal', 'qrModal']) if (!$(id).classList.contains('hidden')) { $(id).classList.add('hidden'); if (id === 'waModal') clearInterval(qrTimer); return true; }
+  if ($('detail').classList.contains('show')) { $('detail').classList.remove('show'); return true; }
+  if (document.body.classList.contains('in-chat')) { $('backBtn').click(); return true; }
+  if (state.view && state.view !== 'Inbox' && can('view_chats')) { showView('Inbox'); return true; }
+  return false;
+};
+function renderQuickChips() {
+  const box = $('quickChips');
+  box.innerHTML = '';
+  for (const r of state.quick) box.append(el('button', { type: 'button', onclick: () => {
+    $('text').value = r.body.replace(/\{nama\}/gi, state.contact?.name || 'Kak').replace(/\{klinik\}/gi, state.meta.settings.clinic_name);
+    autoGrow(); $('text').focus();
+  } }, r.title));
+}
+function autoGrow() { const t = $('text'); if (!isMobile()) { t.style.height = ''; return; } t.style.height = 'auto'; t.style.height = Math.min(140, t.scrollHeight + 2) + 'px'; }
+$('text').addEventListener('input', autoGrow);
 $('claimBtn').onclick = async () => { try { await api(`/api/chats/${encodeURIComponent(state.current)}/claim`, { method: 'POST' }); } catch (e) { alert(e.message); } await loadConversation(); loadChats(); refreshSummary(); };
 $('releaseBtn').onclick = async () => { if (!confirm('Lepas tiket ini supaya bisa diambil CS lain?')) return; await api(`/api/chats/${encodeURIComponent(state.current)}/release`, { method: 'POST' }).catch((e) => alert(e.message)); await loadConversation(); loadChats(); };
 $('transferSel').onchange = async (e) => {
@@ -874,13 +1118,13 @@ $('composer').addEventListener('submit', async (e) => {
     const r = await api(`/api/chats/${encodeURIComponent(state.current)}/send`, { method: 'POST', body: { text, reminderId: $('text').dataset.reminderId || null } });
     if (r.pending) toast('Balasan Threads sedang diterbitkan (± 30 detik)');
     const remId = $('text').dataset.reminderId;
-    $('text').value = ''; $('text').dataset.reminderId = '';
+    $('text').value = ''; $('text').dataset.reminderId = ''; autoGrow();
     await loadConversation(true);
     if (remId) completeReminderDialog(Number(remId));
   } catch (err) { alert(err.message); }
   $('sendBtn').disabled = false; $('text').focus();
 });
-$('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); } });
+$('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !isMobile()) { e.preventDefault(); $('composer').requestSubmit(); } });
 $('quickSel').onchange = (e) => {
   const r = state.quick.find((x) => String(x.id) === e.target.value);
   if (r) { $('text').value = r.body.replace(/\{nama\}/gi, state.contact?.name || 'Kak').replace(/\{klinik\}/gi, state.meta.settings.clinic_name); $('text').focus(); }
@@ -888,6 +1132,16 @@ $('quickSel').onchange = (e) => {
 };
 
 function fillDetail(c, manage) {
+  const ma = $('mTicketActions');
+  ma.innerHTML = '';
+  const mine = c.assigned_to === state.me;
+  const targets = state.meta.agents.filter((a) => a !== c.assigned_to && (a !== state.me || can('manage_tickets')));
+  ma.append(el('div', { class: 'stat' }, c.assigned_to ? `Tiket dipegang ${mine ? 'Anda' : c.assigned_to}` : 'Tiket belum diambil'),
+    el('div', { class: 'row' },
+      !c.assigned_to && can('reply') ? el('button', { class: 'primary', onclick: () => { $('detail').classList.remove('show'); $('claimBtn').click(); } }, 'Ambil tiket') : null,
+      c.assigned_to && manage ? el('button', { onclick: () => $('releaseBtn').click() }, 'Lepas tiket') : null,
+      manage && targets.length ? el('select', { onchange: (e) => { $('transferSel').value = e.target.value; $('transferSel').dispatchEvent(new Event('change')); } },
+        el('option', { value: '' }, 'Alihkan ke…'), targets.map((a) => el('option', { value: a }, a))) : null));
   const box = $('fLabels');
   box.innerHTML = '';
   const on = new Set((c.label_ids || []).map(String));
@@ -986,6 +1240,25 @@ function reminderCard(r, compact) {
       await api(`/api/reminders/${r.id}/cancel`, { method: 'POST', body: {} }).catch((e) => alert(e.message)); reloadReminders();
     } }, 'Batalkan'));
   }
+  if (isMobile() && !compact) {
+    // HP: tiga tombol besar (Telepon, Chat, Selesai), sisanya di bawah.
+    const tel = r.phone ? `tel:+${r.phone}` : null;
+    const big = r.status === 'pending' && mine ? el('div', { class: 'bigacts' },
+      tel ? el('a', { class: 'call', href: tel, onclick: () => logCall(r.chat_id, r.id) }, '📞 Telepon') : el('button', { disabled: '' }, '📞 —'),
+      el('button', { class: 'primary', onclick: () => openChat(r.chat_id, { text: r.template || '', reminderId: r.id }) }, '💬 Chat'),
+      el('button', { onclick: () => completeReminderDialog(r.id) }, '✓ Selesai')) : null;
+    const more = actions.slice(2);
+    return el('div', { class: 'rem' + (overdue ? ' overdue' : '') },
+      el('div', { class: 'top' }, el('b', { onclick: () => openChat(r.chat_id) }, r.name || (r.phone ? '+' + r.phone : r.chat_id)), el('span', { class: 'spacer' }),
+        overdue ? el('span', { class: 'sla crit' }, 'Terlambat') : el('span', { class: 'stat' }, fmtDT(r.due_at))),
+      el('div', { class: 'row' }, el('span', { class: 'type-badge' }, typeText), r.phone ? el('span', { class: 'stat' }, '+' + r.phone) : null),
+      r.reason ? el('div', {}, r.reason) : null,
+      r.type === 'post_treatment' && r.treatment_type ? el('div', { class: 'stat' }, `${r.treatment_type}${r.therapist ? ' · ' + r.therapist : ''}`) : null,
+      r.note ? el('div', { class: 'stat' }, `Catatan: ${r.note}`) : null,
+      big, more.length ? el('div', { class: 'moreacts' }, more) : null,
+      r.status !== 'pending' ? el('div', { class: 'stat' }, REM_STATUS[r.status] + (r.outcome ? ` · ${r.outcome}` : '')) : null,
+      r.history && r.history.length ? el('div', { class: 'hist' }, `Follow-up sebelumnya: ${r.history.length}×, terakhir ${r.history[0].outcome || '–'}`) : null);
+  }
   return el('div', { class: 'rem' + (overdue ? ' overdue' : '') },
     el('div', { class: 'top' }, !compact ? el('b', { style: 'cursor:pointer', onclick: () => openChat(r.chat_id) }, r.name || (r.phone ? '+' + r.phone : r.chat_id)) : null,
       el('span', { class: 'type-badge' }, typeText), overdue ? el('span', { class: 'sla crit' }, 'Terlambat') : null),
@@ -1008,6 +1281,7 @@ function reloadReminders() { if (state.view === 'Reminder') loadReminders(); if 
 // ---------- Halaman reminder ----------
 document.querySelectorAll('#remTabs button').forEach((b) => b.onclick = () => { state.remTab = b.dataset.tab; document.querySelectorAll('#remTabs button').forEach((x) => x.classList.toggle('active', x === b)); loadReminders(); });
 document.querySelectorAll('#remScope button').forEach((b) => b.onclick = () => { state.remScope = b.dataset.scope; document.querySelectorAll('#remScope button').forEach((x) => x.classList.toggle('active', x === b)); $('remAgentWrap').classList.toggle('hidden', state.remScope !== 'all'); loadReminders(); });
+$('remFilterToggle').onclick = () => document.querySelector('#viewReminder .toolbar').classList.toggle('open');
 let remTimer; $('remSearch').oninput = () => { clearTimeout(remTimer); remTimer = setTimeout(loadReminders, 250); };
 ['remType', 'remBranch', 'remAgent'].forEach((id) => $(id).onchange = loadReminders);
 async function loadReminders() {
@@ -1176,7 +1450,7 @@ async function loadSettings() {
   $('sTplNoReply').value = s.tpl_no_reply; $('sTplH1').value = s.tpl_h1; $('sTplH7').value = s.tpl_h7; $('sTplH30').value = s.tpl_h30;
   $('sLogoPreview').classList.toggle('hidden', !s.has_logo); $('sLogoDel').classList.toggle('hidden', !s.has_logo);
   if (s.has_logo) $('sLogoPreview').src = `/clinic-logo?t=${Date.now()}`;
-  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels();
+  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign();
 }
 async function renderChannels() {
   const box = $('channelBox');
@@ -1238,7 +1512,35 @@ async function renderLabels() {
 }
 $('lAdd').onclick = async () => { $('lErr').textContent = ''; try { await api('/api/labels', { method: 'POST', body: { name: $('lName').value, color: $('lColor').value } }); $('lName').value = ''; renderLabels(); } catch (e) { $('lErr').textContent = e.message; } };
 $('lSync').onclick = async () => { $('lSync').disabled = true; try { const r = await api('/api/labels/sync', { method: 'POST' }); toast(`Sinkron: ${r.labels} label, ${r.chats} chat${r.failed ? `, ${r.failed} gagal` : ''}`); } catch (e) { alert(e.message); } $('lSync').disabled = false; renderLabels(); };
-$('sWaOpen').onclick = () => $('waBtn').click();
+// ---------- Pembagian chat otomatis ----------
+const ASSIGN_HELP = { load: 'Chat baru diberikan ke CS yang sedang paling sedikit memegang chat aktif (24 jam terakhir). Cocok kalau kecepatan CS berbeda-beda.',
+  rr: 'Chat baru diberikan bergiliran satu per satu, jadi jumlah chat yang diterima tiap CS sama rata.' };
+async function renderAssign() {
+  if (!can('manage_settings')) return;
+  let d;
+  try { d = await api('/api/assign'); } catch { return; }
+  $('asOn').checked = !!d.enabled; $('asOnText').textContent = d.enabled ? 'Aktif' : 'Mati';
+  document.querySelectorAll('#asMode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === d.mode));
+  $('asModeHelp').textContent = ASSIGN_HELP[d.mode];
+  if (document.activeElement !== $('asMax')) $('asMax').value = d.max || '';
+  $('asOnline').checked = !!d.onlineOnly;
+  const put = (body) => api('/api/assign', { method: 'PUT', body }).then((r) => { if (r.assigned) toast(`${r.assigned} chat yang menunggu langsung dibagikan`); return refreshMeta(); }).then(() => { renderDuty(); renderAssign(); }).catch((e) => alert(e.message));
+  $('asOn').onchange = () => put({ enabled: $('asOn').checked });
+  document.querySelectorAll('#asMode button').forEach((b) => b.onclick = () => put({ mode: b.dataset.mode }));
+  $('asMax').onchange = () => put({ max: Number($('asMax').value) || 0 });
+  $('asOnline').onchange = () => put({ onlineOnly: $('asOnline').checked });
+  const agentPut = (a, body) => api(`/api/assign/agents/${a.id}`, { method: 'PUT', body }).then(renderAssign).catch((e) => alert(e.message));
+  const sw = (checked, fn) => el('label', { class: 'switch' }, el('input', { type: 'checkbox', ...(checked ? { checked: '' } : {}), onchange: (e) => fn(e.target.checked) }), el('span', { class: 'tr' }));
+  table('asTable', ['CS', 'Online', 'Status', 'Ikut dibagi', 'Chat aktif (24 jam)', 'Terakhir dapat chat'], d.agents.map((a) => [
+    a.name, el('td', {}, el('span', { class: 'dot ' + (a.online ? 'ok' : '') }), a.online ? ' Online' : ' Offline'),
+    el('td', {}, el('span', { class: 'row', style: 'justify-content:flex-end; flex-wrap:nowrap' }, sw(a.onDuty, (v) => agentPut(a, { onDuty: v })), a.onDuty ? 'Siap' : 'Istirahat')),
+    el('td', {}, sw(a.autoAssign, (v) => agentPut(a, { autoAssign: v }))),
+    el('td', { class: d.max && a.load >= d.max ? 'bad' : '' }, d.max ? `${a.load} / ${d.max}` : String(a.load)),
+    a.lastAutoAt ? fmtDT(a.lastAutoAt) : '–']));
+  const ready = d.agents.filter((a) => a.autoAssign && a.onDuty && (!d.onlineOnly || a.online)).length;
+  $('asInfo').textContent = d.enabled ? `${ready} CS siap menerima chat sekarang.${d.waiting ? ` ${d.waiting} chat menunggu dibagikan.` : ''}${!ready ? ' Chat baru akan menunggu di "Belum diambil".' : ''}`
+    : 'Mati: CS mengambil chat sendiri dari tab "Belum diambil".';
+}
 
 // ---------- Riwayat ----------
 $('aApply').onclick = loadAudit;
@@ -1268,24 +1570,62 @@ $('quickSel').addEventListener('change', () => {});
 $('quickSel').insertAdjacentElement('afterend', el('button', { type: 'button', class: 'small', onclick: () => { $('qrModal').classList.remove('hidden'); loadQuick(); } }, 'Kelola template'));
 
 // ---------- Koneksi WA ----------
-const WA_LABEL = { WORKING: 'WA terhubung', SCAN_QR_CODE: 'Perlu scan QR', STARTING: 'Menyambung…', STOPPED: 'WA berhenti', FAILED: 'WA gagal', NOT_CREATED: 'WA belum dimulai', WAHA_OFFLINE: 'WAHA mati' };
+const WA_LABEL = { WORKING: 'WA terhubung', SCAN_QR_CODE: 'Menunggu scan QR', STARTING: 'Menyambung…', STOPPED: 'WA berhenti', FAILED: 'WA gagal tersambung', NOT_CREATED: 'WA belum dimulai', WAHA_OFFLINE: 'Server WhatsApp (WAHA) mati' };
 let qrTimer = null;
+const waNum = (me) => (me?.id ? '+' + String(me.id).split('@')[0] + (me.pushName ? ` · ${me.pushName}` : '') : '');
 async function refreshWa() {
-  const { status } = await api('/api/wa/status').catch(() => ({ status: 'WAHA_OFFLINE' }));
+  const { status, me } = await api('/api/wa/status').catch(() => ({ status: 'WAHA_OFFLINE' }));
+  state.wa = { status, me };
   const cls = 'dot ' + (status === 'WORKING' ? 'ok' : status === 'STARTING' || status === 'SCAN_QR_CODE' ? 'wait' : 'bad');
-  $('waText').textContent = WA_LABEL[status] || status; $('waDot').className = cls;
+  $('waText').textContent = WA_LABEL[status] || status; $('waDot').className = cls; $('waDotM').className = cls;
+  $('waBtnM').classList.toggle('hidden', !can('manage_settings') || status === 'WORKING');
   $('sWaText').textContent = WA_LABEL[status] || status; $('sWaDot').className = cls;
+  $('sWaNum').textContent = status === 'WORKING' ? waNum(me) : '';
+  $('sWaLogout').classList.toggle('hidden', status !== 'WORKING');
+  $('sWaConnect').classList.toggle('hidden', status === 'WORKING');
+  const open = !$('waModal').classList.contains('hidden');
   $('waModalStatus').textContent = `Status: ${WA_LABEL[status] || status}`;
-  const showQr = status === 'SCAN_QR_CODE' && !$('waModal').classList.contains('hidden');
-  $('qrImg').classList.toggle('hidden', !showQr);
+  const showQr = status === 'SCAN_QR_CODE' && open;
+  $('qrImg').classList.toggle('hidden', !showQr); $('qrHelp').classList.toggle('hidden', !showQr); $('pairBox').classList.toggle('hidden', !showQr);
   if (showQr) $('qrImg').src = `/api/wa/qr?t=${Date.now()}`;
+  $('waDone').classList.toggle('hidden', status !== 'WORKING');
+  $('waDone').textContent = status === 'WORKING' ? `✓ Terhubung ${waNum(me)}` : '';
+  $('waLogoutBtn').classList.toggle('hidden', status !== 'WORKING');
+  $('waStartBtn').classList.toggle('hidden', status === 'WORKING');
+  $('waStartBtn').textContent = status === 'SCAN_QR_CODE' ? 'Buat QR baru' : 'Sambungkan';
 }
-$('waBtn').onclick = () => {
+function openWaModal() {
+  $('waErr').textContent = ''; $('pairCode').classList.add('hidden');
+  $('waModal').classList.remove('hidden'); refreshWa(); clearInterval(qrTimer); qrTimer = setInterval(refreshWa, 4000);
+}
+async function waAction(path, label, btn) {
+  $('waErr').textContent = '';
+  const b = btn || null; if (b) { b.disabled = true; b.dataset.t = b.textContent; b.textContent = label; }
+  try { const r = await api(path, { method: 'POST' }); await refreshWa(); return r; }
+  catch (e) { $('waErr').textContent = e.message; if ($('waModal').classList.contains('hidden')) alert(e.message); }
+  finally { if (b) { b.disabled = false; b.textContent = b.dataset.t; } }
+}
+async function waLogout(btn) {
+  const num = waNum(state.wa?.me);
+  if (!confirm(`Putuskan ${num || 'nomor WhatsApp ini'} dari MAC Inbox?\n\nChat baru tidak masuk sampai Anda scan QR lagi. Data chat yang sudah ada tetap aman.`)) return;
+  await waAction('/api/wa/logout', 'Memutus…', btn);
+  openWaModal();
+}
+$('waBtn').onclick = $('waBtnM').onclick = () => {
   if (!can('manage_settings')) { alert('Koneksi WhatsApp diatur oleh admin. Hubungi admin kalau status tidak "WA terhubung".'); return; }
-  $('waModal').classList.remove('hidden'); refreshWa(); clearInterval(qrTimer); qrTimer = setInterval(refreshWa, 5000);
+  openWaModal();
 };
 $('waCloseBtn').onclick = () => { $('waModal').classList.add('hidden'); clearInterval(qrTimer); };
-$('waStartBtn').onclick = async () => { await api('/api/wa/start', { method: 'POST' }).catch((e) => alert(e.message)); setTimeout(refreshWa, 1500); };
+$('waStartBtn').onclick = (e) => waAction('/api/wa/start', 'Menyiapkan QR…', e.target);
+$('waLogoutBtn').onclick = (e) => waLogout(e.target);
+$('sWaConnect').onclick = async (e) => { openWaModal(); await waAction('/api/wa/start', 'Menyiapkan QR…', $('waStartBtn')); };
+$('sWaLogout').onclick = (e) => waLogout(e.target);
+$('sWaRestart').onclick = (e) => waAction('/api/wa/restart', 'Memuat ulang…', e.target).then(() => toast('Koneksi WhatsApp dimuat ulang'));
+$('pairBtn').onclick = async () => {
+  $('waErr').textContent = '';
+  try { const r = await api('/api/wa/pair-code', { method: 'POST', body: { phone: $('pairPhone').value } }); $('pairCode').textContent = r.code; $('pairCode').classList.remove('hidden'); }
+  catch (e) { $('waErr').textContent = e.message; }
+};
 
 // ---------- Realtime ----------
 function listen() {
@@ -1294,6 +1634,7 @@ function listen() {
   es.onmessage = (e) => {
     const d = JSON.parse(e.data);
     if (d.type === 'wa') { refreshWa(); return; }
+    if (d.type === 'assign') { refreshMeta().then(renderDuty).catch(() => {}); if (state.view === 'Settings') renderAssign(); return; }
     if (d.type === 'blast') { if (state.view === 'Blast') loadBlasts(); return; }
     if (d.type === 'reminder') { if (state.view === 'Reminder') loadReminders(); refreshSummary(); return; }
     if (d.inbound && d.msgId && !seenMsg.has(d.msgId)) {
@@ -1354,10 +1695,11 @@ async function boot() {
   fillSelect($('lColor'), m.labelColors.map((c) => [c, c]));
   $('blastRules').textContent = `Batas aman: maksimal ${m.blast.perHour} pesan per jam, dikirim satu per satu dengan jeda ± ${Math.round(60 / m.blast.perHour)} menit, hanya pukul ${m.blast.hours.replace('-', '.00–')}.00 WIB. Penerima hanya kontak yang pernah chat, belum opt-out, dan tidak menerima blast dalam ${m.blast.cooldownDays} hari terakhir.`;
   $('bFooter').textContent = `Ditambahkan otomatis di akhir pesan: "${m.blast.footer}"`;
-  renderSoundBtn();
+  renderSoundBtn(); buildTabbar(); renderDuty();
   const first = [...document.querySelectorAll('#nav button')].find((b) => !b.classList.contains('hidden'));
   showView(can('view_chats') ? 'Inbox' : first?.dataset.view || 'Dashboard');
   if (!can('reply')) setFilter('all');
+  else if (m.settings.auto_assign || isMobile()) setFilter('mine'); // chat sudah dibagikan: mulai dari tiket sendiri
   await Promise.all([loadQuick(), refreshWa(), refreshSummary()]);
   listen();
   if (IN_APP) {

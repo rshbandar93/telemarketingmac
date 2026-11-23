@@ -15,7 +15,7 @@ Panduan lain: **DEPLOY.md** (pasang di Mac atau VPS) · **DEVELOP.md** (mengubah
 | Notifikasi | Suara saat chat baru (sekali per pesan), banner dan angka di tab browser selama masih ada chat belum ditangani, opsi ulang tiap 2 menit, bisa dimatikan |
 | Monitoring SLA | Timer sejak pesan terakhir pelanggan. Normal ≤ SLA (default 5 menit), Peringatan > SLA, Prioritas > 15 menit, Kritis > 30 menit. Tab "Lewat SLA" untuk supervisor |
 | Perlu Di-reminder | Hari ini / Terlambat / Mendatang / Selesai, lingkup Saya atau Tim. Tombol Hubungi (template terisi di kolom balasan), Selesai (dengan hasil & catatan), Tunda, Jadwal ulang, Batalkan |
-| Reminder otomatis | Pelanggan belum membalas: 1, 3, 6, 30 jam (berhenti saat pelanggan membalas). Setelah treatment: H+1, H+7, H+30 pukul 09.00. Semua berupa tugas CS, tidak ada pesan yang terkirim sendiri |
+| Reminder otomatis | Pelanggan belum membalas: 3, 6, 24 jam (berhenti saat pelanggan membalas). Setelah treatment: H+1, H+7, H+30 pukul 09.00. Semua berupa tugas CS, tidak ada pesan yang terkirim sendiri |
 | Dashboard | Chat masuk, sudah/belum direspons, rata-rata respons, lewat SLA, reminder hari ini & terlambat, berhasil dihubungi, booking dari follow-up, konversi chat → booking, performa per CS, funnel, per cabang, sumber, label, alasan berhenti |
 | Laporan Excel | .xlsx dengan logo MAC: nama, nomor WA, cabang, CS, label, status tiket, tanggal chat, respons pertama, reminder berikutnya, booking, treatment, catatan follow-up, dll. |
 | Pengguna & role | Tambah, ubah, hapus pengguna. Buat dan ubah role dengan 12 hak akses. Role bawaan: Super Admin, Admin, Supervisor, Customer Service, Telemarketing, Viewer |
@@ -63,6 +63,18 @@ CS dan Telemarketing bisa memakai aplikasi Android supaya tidak perlu membuka br
 - **Suhu lead Cold / Warm / Hot** dihitung otomatis dari aktivitas chat, dan CS bisa mengoreksi di profil pelanggan. Dashboard punya **Funnel suhu lead** (semua lead → pernah warm → pernah hot → booking → datang) dan tabel **Per kanal**. Excel mendapat kolom Kanal dan Suhu lead.
 - Cara menghubungkan akun Meta ada di [CHANNELS.md](CHANNELS.md). Tanpa pengaturan itu, aplikasi tetap berjalan seperti biasa dengan WhatsApp saja.
 
+## Pembagian otomatis, koneksi WA, dan tampilan HP (v3.3)
+
+- **Pembagian chat otomatis** (Pengaturan › Pembagian chat otomatis, bawaan: mati). Chat baru langsung diberikan ke satu CS.
+  - *Beban paling ringan*: ke CS dengan chat aktif (24 jam terakhir) paling sedikit.
+  - *Bergiliran rata*: bergantian, CS yang paling lama tidak dapat chat menerima berikutnya.
+  - Opsi: batas chat aktif per CS, dan hanya CS yang sedang online (web atau aplikasi Android).
+  - CS menekan **Siap / Istirahat** (sidebar web, atau header aplikasi). Admin dan supervisor bisa mengatur siapa yang ikut dibagi. Supervisor tidak ikut dibagi secara bawaan.
+  - Kalau tidak ada CS yang siap, chat menunggu di "Belum diambil" dan dibagi otomatis begitu ada CS siap.
+- **Reminder belum membalas**: 3, 6, dan 24 jam (sebelumnya 1, 3, 6, 30 jam).
+- **Koneksi WhatsApp tanpa restart server**: Pengaturan › Koneksi WhatsApp punya tombol *Putuskan nomor ini*, *Sambungkan / tampilkan QR*, dan *Muat ulang koneksi*, plus opsi kode tautan (tanpa scan). Status "WA gagal" otomatis dibersihkan saat menekan Sambungkan.
+- **Tampilan HP / aplikasi Android 1.2**: tab bawah (Chat, Reminder, Menu), chat layar penuh, tombol 📞 Telepon (tercatat di Riwayat), balasan cepat satu ketuk, tombol besar *Ambil tiket*, kartu reminder dengan tombol Telepon / Chat / Selesai, dan setelah menelepon langsung ditanya hasilnya.
+
 ## Catatan penting
 
 - **Koneksi tidak resmi.** WAHA memakai jalur WhatsApp Web. Utamakan untuk membalas chat masuk, dan jangan menaikkan batas blast.
@@ -78,6 +90,6 @@ CS dan Telemarketing bisa memakai aplikasi Android supaya tidak perlu membuka br
 | Label muncul di WhatsApp Business HP | Pasang label di aplikasi, lalu lihat chat tersebut di HP |
 | Suara notifikasi berbunyi | Klik sekali di halaman dulu (aturan browser), lalu kirim chat baru |
 | Balasan tidak dobel | Ambil tiket, kirim balasan, cek percakapan |
-| Reminder 1 jam muncul | Balas pelanggan tes, jangan dibalas balik, cek "Perlu Di-reminder" setelah 1 jam |
+| Reminder 3 jam muncul | Balas pelanggan tes, jangan dibalas balik, cek "Perlu Di-reminder" setelah 3 jam |
 
 Kalau ada yang tidak sesuai, kirim potongan `docker compose logs app waha`.
