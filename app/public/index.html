@@ -158,6 +158,17 @@
   .badge.ch.wa { background: #dcfce7; color: #15803d; } .badge.ch.ig { background: #fce7f3; color: #be185d; } .badge.ch.th { background: #1f2937; color: #fff; }
   .badge.temp.cold { background: #e0f2fe; color: #0369a1; } .badge.temp.warm { background: #ffedd5; color: #c2410c; } .badge.temp.hot { background: #fee2e2; color: #b91c1c; font-weight: 600; }
   .msg .ctx { font-size: 11px; color: var(--muted); margin-bottom: 3px; } .msg .ctx a { color: inherit; }
+  .adcard { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; background: #fff8e8; border: 1px solid #ecd9ad; border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; font-size: 12.5px; max-width: 420px; }
+  .adcard img { grid-row: span 4; width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: #eee; }
+  .adcard .k { font-weight: 700; color: #7a5a1c; font-size: 12px; }
+  .adcard .t { font-weight: 600; color: var(--text); }
+  .adcard .b { color: var(--muted); }
+  .adcard a { color: var(--navy); font-weight: 600; }
+  .adcard .g { grid-column: 1 / -1; border-top: 1px dashed #ecd9ad; padding-top: 5px; color: #555; }
+  .badge.ad { background: #fff3d6; color: #7a5a1c; border: 1px solid #ecd9ad; }
+  .adchip { display: inline-block; margin-left: 6px; font-size: 12px; background: #fff3d6; color: #7a5a1c; border: 1px solid #ecd9ad; border-radius: 10px; padding: 1px 8px; text-decoration: none; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .adbox { border: 1px solid #ecd9ad; background: #fffaf0; border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; font-size: 13px; }
+  .adbox .h { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--gold); }
   .msg.failed { box-shadow: 0 0 0 1px #ef4444; }
   .pubnote { grid-column: 1 / -1; font-size: 12px; border-radius: 6px; padding: 6px 10px; background: #fff7ed; color: #9a3412; }
   .pubnote.public { background: #fee2e2; color: #991b1b; }
@@ -222,7 +233,7 @@
   .modal .done { text-align: center; color: var(--good); font-weight: 600; font-size: 15px; }
 
   /* Elemen khusus HP (disembunyikan di layar besar) */
-  #mtop, #tabbar, #quickChips, .m-only { display: none; }
+  #mtop, #tabbar, #quickChips, #mClaim, .m-only { display: none; }
   @media (max-width: 860px) { .d-only { display: none !important; } #convHead #detailBtn { border: 0; background: var(--accent-soft); color: var(--navy); width: 42px; height: 42px; border-radius: 50%; padding: 0; font-size: 18px; flex-shrink: 0; } }
   .avatar { display: none; }
 
@@ -438,6 +449,7 @@
         </div>
         <div class="body" id="dProfile">
           <div class="m-actions m-only" id="mTicketActions"></div>
+          <div class="adbox hidden" id="fAdBox"></div>
           <label>Label <div id="fLabels"></div></label>
           <div class="grid2">
             <label>Nama <input id="fName"></label>
@@ -717,6 +729,17 @@ const state = { me: null, meta: null, perms: new Set(), view: null, filter: 'una
   labels: [], branches: [], clockOffset: 0, remTab: 'today', remScope: 'mine', pendingDraft: null, summary: {} };
 const can = (p) => p.split(',').some((x) => state.perms.has(x.trim()));
 const isMobile = () => matchMedia('(max-width: 860px)').matches;
+// Kartu "datang dari iklan" di atas pesan pertama pelanggan.
+function adCard(a) {
+  return el('div', { class: 'adcard' },
+    a.thumb ? el('img', { src: a.thumb, alt: 'iklan', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : null,
+    el('span', { class: 'k' }, `📣 Dari iklan ${a.app || 'Meta'}`),
+    a.title ? el('span', { class: 't' }, a.title) : null,
+    a.body ? el('span', { class: 'b' }, a.body) : null,
+    el('span', {}, a.url ? el('a', { href: a.url, target: '_blank', rel: 'noopener' }, 'Lihat iklan / post ↗') : el('span', { class: 'b' }, a.id ? `ID iklan ${a.id}` : 'Link iklan tidak tersedia')),
+    a.greeting ? el('span', { class: 'g' }, `Salam otomatis WA Business: “${a.greeting}”`) : null);
+}
+const adName = (c) => c.ad_campaign || c.ad_title || (c.ad_body ? c.ad_body.slice(0, 50) : null) || (c.ad_url ? c.ad_url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 50) : null) || (c.ad_id ? `Iklan ${c.ad_id}` : null) || `Iklan ${c.ad_app || 'Meta'}`;
 const initials = (t) => String(t || '?').replace(/^[@+]/, '').trim().slice(0, 1).toUpperCase() || '?';
 
 // ---------- Utilitas ----------
@@ -974,6 +997,7 @@ async function loadChats() {
     if (c.assigned_to && c.assigned_to !== state.me) chips.push(el('span', { class: 'badge owner' }, c.assigned_to));
     if (c.status !== 'Aktif') chips.push(el('span', { class: 'badge' }, c.status));
     if (c.branch_name) chips.push(el('span', { class: 'badge branch' }, c.branch_name));
+    if (c.ad_at) chips.push(el('span', { class: 'badge ad', title: adName(c) }, '📣 Iklan'));
     for (const id of (c.label_ids ? String(c.label_ids).split(',') : [])) { const l = labelById(id); if (l) chips.push(labelChip(l)); }
     if (c.next_reminder_at) chips.push(el('span', { class: 'badge', title: 'Reminder berikutnya' }, `⏰ ${shortWhen(c.next_reminder_at)}`));
     box.append(el('div', { class: 'chat' + (state.current === c.chat_id ? ' active' : ''), onclick: () => openChat(c.chat_id) },
@@ -1011,6 +1035,8 @@ async function loadConversation(scroll) {
   ['convHead', 'msgs', 'detail'].forEach((id) => $(id).classList.remove('hidden'));
   $('cName').textContent = displayName(c);
   $('cPhone').textContent = `${phoneText(c)}${c.branch_name ? ' · ' + c.branch_name : ''}`;
+  if (c.ad_at) $('cPhone').append(c.ad_url ? el('a', { class: 'adchip', href: c.ad_url, target: '_blank', rel: 'noopener', title: 'Buka iklan / post yang diklik pelanggan' }, `📣 ${adName(c)}`)
+    : el('span', { class: 'adchip' }, `📣 ${adName(c)}`));
   $('cSlaTimer').innerHTML = ''; const pill = slaPill(c); if (pill) $('cSlaTimer').append(pill);
   $('cOwner').textContent = c.assigned_to ? `Dipegang ${c.assigned_to}` : 'Belum diambil';
   $('cOwner').classList.toggle('hidden', !c.assigned_to && !can('manage_tickets'));
@@ -1055,7 +1081,7 @@ async function loadConversation(scroll) {
     let ctx = null;
     try { ctx = m.context ? JSON.parse(m.context) : null; } catch { ctx = null; }
     const ctxText = ctx && { reply: 'Balasan publik di post Threads', mention: 'Mention di Threads', public_reply: 'Balasan publik', story_reply: 'Membalas story Instagram' }[ctx.kind];
-    const ctxEl = ctxText ? el('div', { class: 'ctx' }, ctxText, ctx.url ? [' · ', el('a', { href: ctx.url, target: '_blank', rel: 'noopener' }, 'lihat')] : null) : null;
+    const ctxEl = ctx?.kind === 'ad' ? adCard(ctx) : ctxText ? el('div', { class: 'ctx' }, ctxText, ctx.url ? [' · ', el('a', { href: ctx.url, target: '_blank', rel: 'noopener' }, 'lihat')] : null) : null;
     const st = m.status === 'sending' ? ' · menerbitkan…' : m.status === 'failed' ? ' · GAGAL terkirim' : '';
     const viaHp = chOf(c) === 'wa' ? 'HP' : chOf(c) === 'ig' ? 'Aplikasi IG' : 'Threads';
     box.append(el('div', { class: 'msg' + (m.from_me ? ' me' : '') + (m.sent_by === 'Blast' ? ' blast' : '') + (m.status === 'failed' ? ' failed' : '') }, ctxEl, media, m.body || '',
@@ -1132,6 +1158,21 @@ $('quickSel').onchange = (e) => {
 };
 
 function fillDetail(c, manage) {
+  const ab = $('fAdBox');
+  ab.innerHTML = '';
+  ab.classList.toggle('hidden', !c.ad_at);
+  const an = c.ad_at ? adName(c) : '';
+  if (c.ad_at) ab.append(...[el('div', { class: 'h' }, 'DATANG DARI IKLAN'),
+    el('b', {}, an),
+    c.ad_title && c.ad_title !== an ? el('div', {}, c.ad_title) : null,
+    c.ad_body && !an.startsWith(c.ad_body.slice(0, 50)) ? el('div', { class: 'stat' }, c.ad_body) : null,
+    el('div', { class: 'stat' }, `${c.ad_app || 'Meta'} · klik ${fmtDT(c.ad_at)}${c.ad_id ? ' · ID ' + c.ad_id : ''}`),
+    c.ad_url ? el('a', { href: c.ad_url, target: '_blank', rel: 'noopener' }, 'Lihat iklan / post ↗') : null,
+    c.ad_greeting ? el('div', { class: 'stat' }, `Salam otomatis: “${c.ad_greeting}”`) : null].filter(Boolean));
+  let raw = $('fRaw');
+  if (!raw) { raw = el('a', { id: 'fRaw', class: 'stat', style: 'display:block' }, '⬇ Data diagnosa pesan (admin)'); $('dProfile').append(raw); }
+  raw.classList.toggle('hidden', !(can('manage_settings') && chOf(c) === 'wa'));
+  raw.href = `/api/chats/${encodeURIComponent(c.chat_id)}/raw`;
   const ma = $('mTicketActions');
   ma.innerHTML = '';
   const mine = c.assigned_to === state.me;

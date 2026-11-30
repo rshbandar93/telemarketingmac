@@ -63,6 +63,20 @@ CS dan Telemarketing bisa memakai aplikasi Android supaya tidak perlu membuka br
 - **Suhu lead Cold / Warm / Hot** dihitung otomatis dari aktivitas chat, dan CS bisa mengoreksi di profil pelanggan. Dashboard punya **Funnel suhu lead** (semua lead → pernah warm → pernah hot → booking → datang) dan tabel **Per kanal**. Excel mendapat kolom Kanal dan Suhu lead.
 - Cara menghubungkan akun Meta ada di [CHANNELS.md](CHANNELS.md). Tanpa pengaturan itu, aplikasi tetap berjalan seperti biasa dengan WhatsApp saja.
 
+## Iklan asal di chat (v3.4)
+
+Pelanggan yang chat dari iklan **Click-to-WhatsApp** (Instagram/Facebook) atau iklan Instagram DM sekarang membawa **kartu iklan** di pesan pertamanya:
+
+- teks/judul iklan, thumbnail, tombol **Lihat iklan / post**, ID iklan,
+- teks **salam otomatis WA Business** yang dilihat pelanggan,
+- label 📣 **Iklan** di daftar chat dan judul iklan di kepala chat,
+- kotak **Datang dari iklan** di Profil pelanggan; sumber otomatis "Meta Ads" (sumber yang diisi CS tidak ditimpa),
+- Excel: kolom *Iklan asal* & *Link iklan*, rekap *Per iklan asal*; bisa dicari dengan ID iklan.
+
+Opsional: isi `META_ADS_TOKEN` (izin `ads_read`) di `.env.local` / `.env` agar nama **campaign** ikut tampil.
+
+Kalau kartu iklan tidak muncul untuk chat dari iklan: admin buka Detail chat tersebut › **Data diagnosa pesan (admin)**, lalu kirim file JSON-nya ke developer untuk dicek formatnya.
+
 ## Pembagian otomatis, koneksi WA, dan tampilan HP (v3.3)
 
 - **Pembagian chat otomatis** (Pengaturan › Pembagian chat otomatis, bawaan: mati). Chat baru langsung diberikan ke satu CS.

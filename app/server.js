@@ -227,6 +227,11 @@ addColumn('messages', 'ext_ref', 'TEXT');
 addColumn('messages', 'context', 'TEXT');
 addColumn('messages', 'status', 'TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_channel ON contacts(channel)');
+// v3.4: asal iklan (Click-to-WhatsApp / Instagram) per kontak
+for (const col of ['ad_id', 'ad_title', 'ad_body', 'ad_url', 'ad_app', 'ad_thumb', 'ad_greeting', 'ad_campaign', 'ctwa_clid']) addColumn('contacts', col, 'TEXT');
+addColumn('contacts', 'ad_at', 'INTEGER');
+// Contoh payload mentah (terbatas) untuk diagnosa format dari WAHA.
+db.exec(`CREATE TABLE IF NOT EXISTS raw_events (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT, ts INTEGER, kind TEXT, payload TEXT)`);
 addColumn('users', 'auto_assign', 'INTEGER NOT NULL DEFAULT 1'); // ikut pembagian chat otomatis
 addColumn('users', 'on_duty', 'INTEGER NOT NULL DEFAULT 1');     // Siap terima chat / Istirahat
 addColumn('users', 'last_auto_at', 'INTEGER');
@@ -485,7 +490,11 @@ async function saveIncomingEvent(evt) {
       .run(ts, preview(body, hasMedia), fromMe ? 0 : 1, pushName, fromMe ? null : ts, fromMe ? 1 : 0, ts, fromMe ? 1 : 0, ts, chatId);
   }
 
-  const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, p.media?.url || null, p.media?.mimetype || null, ts, null, null, null).changes > 0;
+  const ad = !fromMe ? extractAd(p) : null;
+  if (isNew || ad || (!body && !hasMedia)) keepRaw(chatId, ad ? 'ad' : isNew ? 'first' : 'empty', p);
+  const known = ad ? db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id) : null;
+  const ctx = ad && !known ? applyAd(chatId, ad, ts) : null;
+  const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, p.media?.url || null, p.media?.mimetype || null, ts, null, null, ctx ? JSON.stringify(ctx) : null).changes > 0;
   finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted });
 }
 
@@ -607,7 +616,7 @@ async function metaFetch(url, opts = {}) {
 }
 
 // Satu pesan masuk/keluar dari kanal sosial.
-async function ingestSocial({ channel, chatId, fromMe, body, hasMedia, mediaUrl, mediaType, ts, id, extRef, context, profile, source, adCode }) {
+async function ingestSocial({ channel, chatId, fromMe, body, hasMedia, mediaUrl, mediaType, ts, id, extRef, context, profile, source, adCode, adInfo }) {
   if (q.getMsg.get(id)) return; // webhook terkirim ulang
   if (fromMe && q.recentOwnDup.get(chatId, body, ts)) return;
   let contact = q.getContact.get(chatId);
@@ -631,6 +640,7 @@ async function ingestSocial({ channel, chatId, fromMe, body, hasMedia, mediaUrl,
       WHERE chat_id = ?`)
       .run(ts, preview(body, hasMedia), fromMe ? 0 : 1, fromMe ? null : ts, fromMe ? 1 : 0, ts, fromMe ? 1 : 0, ts, source || null, adCode || null, chatId);
   }
+  if (adInfo) context = applyAd(chatId, adInfo, ts);
   const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, mediaUrl || null, mediaType || null, ts, null,
     extRef || null, context ? JSON.stringify(context) : null).changes > 0;
   channelState[channel].lastEventAt = now();
@@ -639,6 +649,108 @@ async function ingestSocial({ channel, chatId, fromMe, body, hasMedia, mediaUrl,
 
 // ---------- Instagram ----------
 const igReferrals = new Map(); // IGSID → referral iklan yang datang sebelum pesan pertama
+
+// ---------- Asal iklan (Click-to-WhatsApp / Click-to-Instagram) ----------
+// Pesan pertama dari iklan Meta membawa "kartu iklan": judul, link post/iklan, ID iklan,
+// thumbnail, dan teks salam otomatis WA Business. Bentuknya berbeda per engine WAHA:
+//  GOWS   : _data.Message.*.contextInfo.externalAdReply { title, body, sourceURL, sourceID, ctwaClid, thumbnail, greetingMessageBody, ... }
+//  NOWEB  : _data.message.*.contextInfo.externalAdReply (nama field serupa)
+//  WEBJS  : _data.ctwaContext { sourceUrl, sourceId, title, description, thumbnailUrl, ... }
+//  Cloud  : referral { source_url, source_id, headline, body, ctwa_clid, ... }
+// Jadi dicari secara rekursif, nama field dibandingkan tanpa huruf besar/kecil dan garis bawah.
+const AD_KEYS = /^(externaladreply|externaladreplyinfo|ctwacontext|referral|adreply)$/;
+const nk = (k) => String(k).toLowerCase().replace(/_/g, '');
+function findAdObject(o, depth = 0, seen = new Set()) {
+  if (!o || typeof o !== 'object' || depth > 9 || seen.has(o)) return null;
+  seen.add(o);
+  for (const [k, v] of Object.entries(o)) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && AD_KEYS.test(nk(k))) return v;
+  }
+  for (const v of Object.values(o)) {
+    if (v && typeof v === 'object') { const r = findAdObject(v, depth + 1, seen); if (r) return r; }
+  }
+  return null;
+}
+function pick(o, ...names) {
+  const want = names.map(nk);
+  for (const [k, v] of Object.entries(o || {})) if (want.includes(nk(k)) && v !== null && v !== undefined && v !== '') return v;
+  return null;
+}
+const clip = (v, n) => (v === null || v === undefined ? null : String(v).trim().slice(0, n) || null);
+function extractAd(payload) {
+  const a = findAdObject(payload);
+  if (!a) return null;
+  const url = clip(pick(a, 'sourceUrl', 'source_url', 'url'), 500);
+  const id = clip(pick(a, 'sourceId', 'source_id', 'adId', 'ad_id'), 60);
+  const clid = clip(pick(a, 'ctwaClid', 'ctwa_clid'), 300);
+  const type = String(pick(a, 'sourceType', 'source_type', 'conversionSource') || '').toLowerCase();
+  // Bukan iklan (mis. pratinjau link biasa): butuh ID iklan, click ID, atau sourceType "ad".
+  if (!id && !clid && type !== 'ad' && !/fb\.me|facebook\.com|instagram\.com/i.test(url || '')) return null;
+  const media = pick(a, 'thumbnailUrl', 'thumbnail_url', 'originalImageUrl', 'imageUrl', 'image_url', 'mediaUrl', 'photo_url', 'video_url');
+  let thumbB64 = pick(a, 'thumbnail', 'jpegThumbnail');
+  if (typeof thumbB64 !== 'string' || thumbB64.length < 100 || /^https?:/i.test(thumbB64)) thumbB64 = null;
+  const app = String(pick(a, 'sourceApp', 'source_app') || '').toLowerCase();
+  return {
+    id, url, clid, type: type || null,
+    app: /insta/.test(app) || /instagram\.com/i.test(url || '') ? 'Instagram' : /facebook|fb/.test(app) || /fb\.me|facebook\.com/i.test(url || '') ? 'Facebook' : (app ? app[0].toUpperCase() + app.slice(1) : null),
+    title: clip(pick(a, 'title', 'headline', 'ad_title'), 200),
+    body: clip(pick(a, 'body', 'description'), 400),
+    greeting: clip(pick(a, 'greetingMessageBody', 'welcome_message'), 500) || clip(pick(pick(a, 'welcome_message') || {}, 'text'), 500),
+    thumbUrl: typeof media === 'string' && /^https?:/i.test(media) ? media.slice(0, 1000) : null,
+    thumbB64,
+  };
+}
+// Simpan thumbnail iklan (base64 dari WhatsApp) sebagai file kecil.
+function saveAdThumb(ad) {
+  if (!ad.thumbB64) return ad.thumbUrl || null;
+  try {
+    const buf = Buffer.from(ad.thumbB64, 'base64');
+    if (buf.length < 200 || buf.length > 400000) return ad.thumbUrl || null;
+    const name = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 20) + '.jpg';
+    const dir = path.join(DATA_DIR, 'ad-thumbs');
+    fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, name);
+    if (!fs.existsSync(f)) fs.writeFileSync(f, buf);
+    return `/api/ad-thumb/${name}`;
+  } catch { return ad.thumbUrl || null; }
+}
+// Catat iklan terakhir yang membawa pelanggan ini, lalu (opsional) cari nama campaign-nya.
+function applyAd(chatId, ad, ts) {
+  const thumb = saveAdThumb(ad);
+  db.prepare(`UPDATE contacts SET ad_id = ?, ad_title = ?, ad_body = ?, ad_url = ?, ad_app = ?, ad_thumb = COALESCE(?, ad_thumb),
+      ad_greeting = ?, ctwa_clid = COALESCE(?, ctwa_clid), ad_at = ?, ad_campaign = CASE WHEN ad_id IS ? THEN ad_campaign ELSE NULL END,
+      source = CASE WHEN source IS NULL OR source IN ('Lainnya', 'Instagram organik') THEN 'Meta Ads' ELSE source END
+    WHERE chat_id = ?`)
+    .run(ad.id, ad.title, ad.body, ad.url, ad.app, thumb, ad.greeting, ad.clid, ts, ad.id, chatId);
+  audit(null, 'ad_click', chatId, ad.title || ad.app || ad.id, { adId: ad.id, url: ad.url });
+  if (ad.id) resolveAdCampaign(chatId, ad.id).catch(() => {});
+  return { kind: 'ad', app: ad.app, title: ad.title, body: ad.body, url: ad.url, id: ad.id, thumb, greeting: ad.greeting };
+}
+// Nama campaign/iklan dari Meta Marketing API (butuh META_ADS_TOKEN dengan izin ads_read).
+const META_ADS_TOKEN = process.env.META_ADS_TOKEN || '';
+const adNameCache = new Map();
+async function resolveAdCampaign(chatId, adId) {
+  if (!META_ADS_TOKEN || !/^\d{6,}$/.test(adId)) return;
+  let name = adNameCache.get(adId);
+  if (name === undefined) {
+    const r = await fetch(`https://graph.facebook.com/v23.0/${adId}?fields=name,campaign{name}&access_token=${encodeURIComponent(META_ADS_TOKEN)}`, { signal: AbortSignal.timeout(8000) });
+    const j = await r.json().catch(() => ({}));
+    name = j.campaign?.name ? `${j.campaign.name}${j.name ? ' › ' + j.name : ''}` : j.name || null;
+    adNameCache.set(adId, name);
+  }
+  if (!name) return;
+  db.prepare('UPDATE contacts SET ad_campaign = ? WHERE chat_id = ? AND ad_id = ?').run(name.slice(0, 200), chatId, adId);
+  broadcast({ type: 'chat', chatId });
+}
+// Nama iklan untuk laporan: campaign (jika ada token Meta Ads) › judul › link › ID.
+const adLabel = (c) => c.ad_campaign || c.ad_title || (c.ad_body ? c.ad_body.slice(0, 60) : null) || (c.ad_url ? c.ad_url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60) : null) || (c.ad_id ? `Iklan ${c.ad_id}` : c.ad_at ? `Iklan ${c.ad_app || 'Meta'}` : null);
+function keepRaw(chatId, kind, payload) {
+  try {
+    const txt = JSON.stringify(payload, (k, v) => (typeof v === 'string' && v.length > 2000 ? v.slice(0, 200) + `…[${v.length} karakter]` : v));
+    db.prepare('INSERT INTO raw_events (chat_id, ts, kind, payload) VALUES (?, ?, ?, ?)').run(chatId, now(), kind, txt.slice(0, 60000));
+    db.prepare('DELETE FROM raw_events WHERE id <= (SELECT MAX(id) - 300 FROM raw_events)').run();
+  } catch {}
+}
 async function igProfile(igsid) {
   const j = await metaFetch(`${IG.base}/${IG.version}/${encodeURIComponent(igsid)}?fields=name,username&access_token=${encodeURIComponent(tokenFor('ig'))}`);
   return { name: j.name || (j.username ? `@${j.username}` : null), handle: j.username || null };
@@ -652,13 +764,19 @@ async function igIngest(payload) {
       const igsid = echo ? ev.recipient?.id : ev.sender?.id;
       if (!igsid) continue;
       const adCode = ref ? String(ref.ref || ref.ad_id || '').slice(0, 40) || null : null;
-      if (!msg) { if (ref) igReferrals.set(igsid, { adCode, at: now() }); continue; }
+      const igAd = ref && (ref.ad_id || ref.ads_context_data) ? {
+        id: clip(ref.ad_id, 60), url: clip(ref.ads_context_data?.post_id && !/^\d+$/.test(ref.ads_context_data.post_id) ? `https://www.instagram.com/p/${ref.ads_context_data.post_id}` : null, 500),
+        clid: null, type: 'ad', app: 'Instagram', title: clip(ref.ads_context_data?.ad_title, 200), body: null, greeting: null,
+        thumbUrl: ref.ads_context_data?.photo_url || ref.ads_context_data?.video_url || null, thumbB64: null } : null;
+      if (!msg) { if (ref) igReferrals.set(igsid, { adCode, ad: igAd, at: now() }); continue; }
       if (msg.is_deleted || msg.is_unsupported) continue;
       const pending = igReferrals.get(igsid);
       igReferrals.delete(igsid);
       const att = (msg.attachments || [])[0];
       const body = typeof msg.text === 'string' ? msg.text : '';
+      const adInfo = !echo ? (igAd || pending?.ad || null) : null;
       await ingestSocial({
+        adInfo,
         channel: 'ig', chatId: `ig:${igsid}`, fromMe: echo, body,
         hasMedia: att ? 1 : 0, mediaUrl: att?.payload?.url || null, mediaType: att?.type || null,
         ts: Number(ev.timestamp) || now(), id: `ig:${msg.mid || `${igsid}_${ev.timestamp}`}`, extRef: msg.mid || null,
@@ -1211,7 +1329,7 @@ app.get('/api/chats', need('view_chats'), (req, res) => {
   if (filter === 'mine') { where.push('c.assigned_to = ?'); params.push(req.user); }
   if (filter === 'sla') { where.push("c.status = 'Aktif' AND c.last_in_at > COALESCE(c.last_out_at, 0) AND ? - c.last_in_at > ?"); params.push(now(), sla); }
   if (filter === 'waiting') { where.push("c.status = 'Aktif' AND c.last_in_at > COALESCE(c.last_out_at, 0)"); }
-  if (term) { where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.handle LIKE ? OR c.ad_code LIKE ? OR c.notes LIKE ?)'); params.push(...Array(5).fill(`%${term}%`)); }
+  if (term) { where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.handle LIKE ? OR c.ad_code LIKE ? OR c.notes LIKE ? OR c.ad_title LIKE ? OR c.ad_campaign LIKE ? OR c.ad_id LIKE ?)'); params.push(...Array(8).fill(`%${term}%`)); }
   if (CHANNELS[req.query.channel]) { where.push('c.channel = ?'); params.push(req.query.channel); }
   if (TEMPS[req.query.temp]) { where.push('c.temp = ?'); params.push(req.query.temp); }
   if (Number(req.query.label)) { where.push('EXISTS (SELECT 1 FROM contact_labels cl WHERE cl.chat_id = c.chat_id AND cl.label_id = ?)'); params.push(Number(req.query.label)); }
@@ -1499,6 +1617,24 @@ app.post('/api/reminders/:id/:action', need('manage_reminders', 'supervise'), (r
   }
   broadcast({ type: 'reminder' });
   res.json({ ok: true });
+});
+
+// ---------- Asal iklan ----------
+app.get('/api/ad-thumb/:name', need('view_chats'), (req, res) => {
+  const name = String(req.params.name);
+  if (!/^[a-f0-9]{20}\.jpg$/.test(name)) return res.sendStatus(404);
+  const f = path.join(DATA_DIR, 'ad-thumbs', name);
+  if (!fs.existsSync(f)) return res.sendStatus(404);
+  res.setHeader('Content-Type', 'image/jpeg'); res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.send(fs.readFileSync(f));
+});
+// Diagnosa: payload mentah terakhir dari chat ini (untuk mengecek format iklan dari WAHA).
+app.get('/api/chats/:id/raw', need('manage_settings'), (req, res) => {
+  const c = loadChat(req, res); if (!c) return;
+  const ids = [c.chat_id, ...db.prepare('SELECT alias FROM chat_aliases WHERE chat_id = ?').all(c.chat_id).map((r) => r.alias)];
+  const rows = db.prepare(`SELECT ts, kind, payload FROM raw_events WHERE chat_id IN (${ids.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 10`).all(...ids);
+  res.setHeader('Content-Disposition', `attachment; filename="diagnosa-${(c.phone || c.chat_id).replace(/\W/g, '')}.json"`);
+  res.json(rows.map((r) => ({ at: new Date(r.ts).toISOString(), kind: r.kind, payload: JSON.parse(r.payload) })));
 });
 
 // ---------- Pembagian chat otomatis ----------
@@ -1857,7 +1993,7 @@ const AUDIT_TYPES = {
   reminder_reschedule: 'Menjadwalkan ulang reminder', reminder_cancel: 'Membatalkan reminder', export: 'Mengunduh laporan',
   user_create: 'Menambah pengguna', user_update: 'Mengubah pengguna', user_delete: 'Menghapus pengguna',
   device_register: 'Mendaftarkan HP Android', device_logout: 'Keluar dari HP Android',
-  call: 'Menelepon pelanggan', auto_assign: 'Dibagikan otomatis ke CS', duty: 'Mengubah status siap', assign_settings: 'Mengubah pembagian otomatis',
+  call: 'Menelepon pelanggan', ad_click: 'Masuk dari iklan', auto_assign: 'Dibagikan otomatis ke CS', duty: 'Mengubah status siap', assign_settings: 'Mengubah pembagian otomatis',
   wa_logout: 'Memutus WhatsApp', wa_connect: 'Menyambungkan WhatsApp',
   role_create: 'Menambah role', role_update: 'Mengubah role', role_delete: 'Menghapus role',
   label_create: 'Menambah label', label_update: 'Mengubah label master', label_delete: 'Menghapus label', label_sync: 'Sinkron label WA',
@@ -2119,6 +2255,7 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
     ['Reminder berikutnya', 18], ['Status booking', 13], ['Tanggal booking', 14], ['Status treatment', 14],
     ['Jenis treatment', 18], ['Tanggal treatment', 14], ['Dokter / terapis', 16], ['Catatan follow-up', 45],
     ['Sumber', 14], ['Kode iklan', 11], ['Opt-out blast', 10], ['Kanal', 11], ['Suhu lead', 10],
+    ['Iklan asal', 30], ['Link iklan', 30],
   ];
   const header = ws.getRow(6);
   cols.forEach(([h, w], i) => {
@@ -2142,6 +2279,7 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
       fmtDT(c.next_reminder_at), c.booking_status, c.booking_date || '', c.treatment_status,
       c.treatment_type || '', c.treatment_date || '', c.therapist || '', notes,
       c.source || '', c.ad_code || '', c.opted_out ? 'Ya' : '', CHANNELS[c.channel] || 'WhatsApp', TEMPS[c.temp] || '',
+      adLabel(c) || '', c.ad_url || '',
     ]);
     row.getCell(2).numFmt = '@';
     row.getCell(17).alignment = { wrapText: true, vertical: 'top' };
@@ -2231,6 +2369,7 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
   block('Per kanal', groupHead('Kanal'), groupRows(group((c) => CHANNELS[c.channel] || 'WhatsApp')));
   block('Per sumber', groupHead('Sumber'), groupRows(group((c) => c.source || 'Belum diisi')));
   block('Per kode iklan', groupHead('Kode iklan'), groupRows(group((c) => c.ad_code || 'Tanpa kode')));
+  block('Per iklan asal', groupHead('Iklan'), groupRows(group((c) => adLabel(c) || 'Bukan dari iklan')));
   block('Per cabang', groupHead('Cabang'), groupRows(group((c) => c.branch_name || 'Belum diisi')));
   block('Per CS', groupHead('CS'), groupRows(group((c) => c.assigned_to || 'Belum diambil')));
   block('Per label', ['Label', 'Leads', '% dari leads'], group((c) => {

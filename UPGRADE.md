@@ -1,4 +1,4 @@
-# Cara deploy update (contoh: v3.3)
+# Cara deploy update
 
 Panduan ini untuk memasang versi baru di server yang **sudah jalan**. Untuk pemasangan pertama kali, lihat [DEPLOY.md](DEPLOY.md).
 
@@ -67,7 +67,7 @@ docker ps --format '{{.Names}}  {{.Status}}'      # app dan waha harus "Up"
 docker logs --tail 20 $(docker ps -qf label=com.docker.compose.service=app)
 ```
 
-Buka `http://localhost:8080/api/health` (atau `https://domain/api/health` di VPS). Harus tampil `"version":"3.3.0"`.
+Buka `http://localhost:8080/api/health` (atau `https://domain/api/health` di VPS). Harus tampil versi terbaru (mis. `"version":"3.4.0"`).
 Lalu buka MAC Inbox dan tekan **Cmd + Shift + R** (muat ulang tanpa cache).
 
 ## 3. APK Android baru
@@ -112,6 +112,16 @@ bash upgrade-mac.sh               # build ulang dengan data yang sama
 ```
 
 Database tetap bisa dipakai versi lama (kolom baru diabaikan). Untuk kembali persis ke data sebelum upgrade, pulihkan file `backups/inbox-sebelum-upgrade-*.db` (minta bantuan DevOps). Setelah masalah beres: `git checkout main -- .` lalu upgrade lagi.
+
+## Ringkasan perubahan v3.4
+
+| Fitur | Di mana |
+| --- | --- |
+| Kartu iklan asal (Click-to-WhatsApp & Instagram DM): teks iklan, thumbnail, link post, ID iklan, salam otomatis | Pesan pertama, kepala chat, Profil › Datang dari iklan |
+| Label 📣 Iklan di daftar chat; cari dengan ID iklan | Inbox |
+| Excel: kolom Iklan asal & Link iklan, rekap Per iklan asal | Unduh Excel |
+| Nama campaign (opsional, `META_ADS_TOKEN`) | `.env.local` / `.env` |
+| Perbaikan: tombol "Ambil tiket & mulai balas" versi HP tidak lagi muncul di layar komputer | Inbox |
 
 ## Ringkasan perubahan v3.3
 

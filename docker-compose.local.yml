@@ -45,6 +45,7 @@ services:
       - THREADS_APP_SECRET=${THREADS_APP_SECRET:-}
       - THREADS_ACCESS_TOKEN=${THREADS_ACCESS_TOKEN:-}
       - THREADS_USERNAME=${THREADS_USERNAME:-}
+      - META_ADS_TOKEN=${META_ADS_TOKEN:-}
     volumes:
       - inbox_data:/data
     depends_on:
