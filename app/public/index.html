@@ -668,6 +668,8 @@
             <button id="sWaRestart">Muat ulang koneksi</button>
           </div>
           <div class="stat">Ganti nomor atau scan ulang: klik <b>Putuskan nomor ini</b>, lalu scan QR baru. Tidak perlu restart server. Chat, label, dan pengguna tetap tersimpan.</div>
+          <details id="waEvBox"><summary class="stat">Riwayat koneksi</summary><div class="tablewrap"><table class="grid" id="waEvTable"></table></div>
+            <div class="stat">Kalau sering "Terputus sendiri": cek di HP klinik › Perangkat tertaut. Perangkat bernama <b>MAC Inbox</b> jangan dikeluarkan, jangan pasang ulang / ganti HP WhatsApp Business tanpa memberi tahu admin, dan pastikan HP klinik tersambung internet setidaknya sekali sehari.</div></details>
         </div>
         <div class="card">
           <h2>Kanal Instagram & Threads</h2>
@@ -744,7 +746,7 @@ const initials = (t) => String(t || '?').replace(/^[@+]/, '').trim().slice(0, 1)
 
 // ---------- Utilitas ----------
 async function api(path, opts = {}) {
-  const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(window.MACApp ? { 'X-MAC-App': '1' } : {}), ...(opts.headers || {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   if (res.status === 401 && !path.endsWith('/login')) { showLogin(); throw new Error('Silakan login'); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Gagal (${res.status})`);
@@ -900,7 +902,7 @@ async function showLogin() {
 }
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault(); $('loginErr').textContent = '';
-  try { await api('/api/login', { method: 'POST', body: { user: $('loginUser').value.trim(), pass: $('loginPass').value } }); $('loginPass').value = ''; boot(); }
+  try { await api('/api/login', { method: 'POST', body: { user: $('loginUser').value.trim(), pass: $('loginPass').value, app: !!window.MACApp } }); $('loginPass').value = ''; boot(); }
   catch (err) { $('loginErr').textContent = err.message; }
 });
 $('logoutBtn').onclick = async () => {
@@ -1491,7 +1493,7 @@ async function loadSettings() {
   $('sTplNoReply').value = s.tpl_no_reply; $('sTplH1').value = s.tpl_h1; $('sTplH7').value = s.tpl_h7; $('sTplH30').value = s.tpl_h30;
   $('sLogoPreview').classList.toggle('hidden', !s.has_logo); $('sLogoDel').classList.toggle('hidden', !s.has_logo);
   if (s.has_logo) $('sLogoPreview').src = `/clinic-logo?t=${Date.now()}`;
-  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign();
+  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign(); renderWaEvents();
 }
 async function renderChannels() {
   const box = $('channelBox');
@@ -1552,7 +1554,19 @@ async function renderLabels() {
   fillSelect($('bLabel'), labels.map((l) => [l.id, l.name]), 'Semua');
 }
 $('lAdd').onclick = async () => { $('lErr').textContent = ''; try { await api('/api/labels', { method: 'POST', body: { name: $('lName').value, color: $('lColor').value } }); $('lName').value = ''; renderLabels(); } catch (e) { $('lErr').textContent = e.message; } };
-$('lSync').onclick = async () => { $('lSync').disabled = true; try { const r = await api('/api/labels/sync', { method: 'POST' }); toast(`Sinkron: ${r.labels} label, ${r.chats} chat${r.failed ? `, ${r.failed} gagal` : ''}`); } catch (e) { alert(e.message); } $('lSync').disabled = false; renderLabels(); };
+$('lSync').onclick = async () => {
+  try {
+    const r = await api('/api/labels/sync', { method: 'POST' });
+    toast(r.running ? 'Sinkron label masih berjalan' : `Sinkron label berjalan pelan di latar (± ${r.minutes} menit) supaya aman untuk WhatsApp`);
+  } catch (e) { alert(e.message); }
+};
+async function renderWaEvents() {
+  let rows; try { rows = await api('/api/wa/events'); } catch { return; }
+  table('waEvTable', ['Waktu', 'Status', 'Keterangan'], rows.map((r) => [fmtDT(r.ts), WA_LABEL[r.status] || r.status,
+    el('td', { class: r.note && r.note.startsWith('Terputus sendiri') ? 'bad' : '' }, r.note || '')]));
+  const drops = rows.filter((r) => r.note && r.note.startsWith('Terputus sendiri') && Date.now() - r.ts < 7 * 86400000).length;
+  if (drops) $('waEvBox').open = true;
+}
 // ---------- Pembagian chat otomatis ----------
 const ASSIGN_HELP = { load: 'Chat baru diberikan ke CS yang sedang paling sedikit memegang chat aktif (24 jam terakhir). Cocok kalau kecepatan CS berbeda-beda.',
   rr: 'Chat baru diberikan bergiliran satu per satu, jadi jumlah chat yang diterima tiap CS sama rata.' };
@@ -1674,7 +1688,8 @@ function listen() {
   let t;
   es.onmessage = (e) => {
     const d = JSON.parse(e.data);
-    if (d.type === 'wa') { refreshWa(); return; }
+    if (d.type === 'wa') { refreshWa(); if (state.view === 'Settings') renderWaEvents(); return; }
+    if (d.type === 'label_sync') { toast(`Sinkron label selesai: ${d.labels} label, ${d.chats} chat${d.failed ? `, ${d.failed} gagal` : ''}`); if (state.view === 'Settings') renderLabels(); return; }
     if (d.type === 'assign') { refreshMeta().then(renderDuty).catch(() => {}); if (state.view === 'Settings') renderAssign(); return; }
     if (d.type === 'blast') { if (state.view === 'Blast') loadBlasts(); return; }
     if (d.type === 'reminder') { if (state.view === 'Reminder') loadReminders(); refreshSummary(); return; }

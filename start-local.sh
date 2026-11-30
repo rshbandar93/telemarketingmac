@@ -47,6 +47,8 @@ ENV
 fi
 
 echo "== Menjalankan (pertama kali butuh beberapa menit untuk mengunduh WAHA)"
+# Ambil WAHA versi terbaru: versi lama lebih sering terputus dari WhatsApp. Sesi tetap tersimpan.
+$C pull waha || echo "(Lewati update WAHA: tidak bisa mengunduh, memakai versi yang ada.)"
 $C up -d --build
 sleep 6
 $C ps

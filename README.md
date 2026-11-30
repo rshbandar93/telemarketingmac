@@ -63,6 +63,14 @@ CS dan Telemarketing bisa memakai aplikasi Android supaya tidak perlu membuka br
 - **Suhu lead Cold / Warm / Hot** dihitung otomatis dari aktivitas chat, dan CS bisa mengoreksi di profil pelanggan. Dashboard punya **Funnel suhu lead** (semua lead → pernah warm → pernah hot → booking → datang) dan tabel **Per kanal**. Excel mendapat kolom Kanal dan Suhu lead.
 - Cara menghubungkan akun Meta ada di [CHANNELS.md](CHANNELS.md). Tanpa pengaturan itu, aplikasi tetap berjalan seperti biasa dengan WhatsApp saja.
 
+## Stabilitas login & koneksi WhatsApp (v3.4.1)
+
+- **Aplikasi Android tidak minta login tiap hari**: sesi di aplikasi berlaku 30 hari dan diperpanjang otomatis selama dipakai (browser tetap 12 jam, diperpanjang saat aktif).
+- **Nama perangkat "MAC Inbox"** di HP klinik › Perangkat tertaut (bukan "Other device"), supaya tidak dikira perangkat asing lalu dikeluarkan. Berlaku setelah scan QR berikutnya.
+- **Riwayat koneksi WhatsApp** di Pengaturan, dan **peringatan ke HP admin/supervisor** kalau WhatsApp terputus sendiri.
+- **Sinkron label berjeda** (1,5 detik per operasi, di latar) dan label yang gagal tidak dicoba terus-menerus, supaya WhatsApp tidak melihat lonjakan perubahan.
+- Upgrade otomatis mengambil **WAHA versi terbaru** (`docker compose pull waha`).
+
 ## Iklan asal di chat (v3.4)
 
 Pelanggan yang chat dari iklan **Click-to-WhatsApp** (Instagram/Facebook) atau iklan Instagram DM sekarang membawa **kartu iklan** di pesan pertamanya:

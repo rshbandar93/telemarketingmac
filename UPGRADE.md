@@ -113,6 +113,16 @@ bash upgrade-mac.sh               # build ulang dengan data yang sama
 
 Database tetap bisa dipakai versi lama (kolom baru diabaikan). Untuk kembali persis ke data sebelum upgrade, pulihkan file `backups/inbox-sebelum-upgrade-*.db` (minta bantuan DevOps). Setelah masalah beres: `git checkout main -- .` lalu upgrade lagi.
 
+## Ringkasan perubahan v3.4.1
+
+| Perubahan | Catatan |
+| --- | --- |
+| Aplikasi Android: sesi 30 hari, tidak logout sendiri tiap pagi | Langsung berlaku setelah server di-upgrade; CS login sekali lagi |
+| Nama perangkat "MAC Inbox" di Perangkat tertaut | Berlaku setelah scan QR berikutnya |
+| Riwayat koneksi WA + peringatan HP admin saat terputus | Pengaturan › Koneksi WhatsApp › Riwayat koneksi; APK 1.3 untuk judul peringatan yang rapi |
+| Sinkron label pelan & berjeda | Tombol Sinkron ulang berjalan di latar |
+| Upgrade ikut memperbarui WAHA | Butuh internet saat upgrade |
+
 ## Ringkasan perubahan v3.4
 
 | Fitur | Di mana |

@@ -10,6 +10,9 @@ services:
       - WHATSAPP_START_SESSION=default
       - WHATSAPP_HOOK_URL=http://app:8080/webhook/waha?token=${WEBHOOK_TOKEN}
       - WHATSAPP_HOOK_EVENTS=message.any,session.status
+      # Nama yang tampil di HP › Perangkat tertaut, supaya tidak dikira perangkat asing lalu dikeluarkan.
+      - WAHA_CLIENT_DEVICE_NAME=${WAHA_DEVICE_NAME:-MAC Inbox}
+      - WAHA_CLIENT_BROWSER_NAME=Chrome
       - WAHA_BASE_URL=http://waha:3000
       - WAHA_MEDIA_STORAGE=LOCAL
       - WHATSAPP_FILES_FOLDER=/app/.media

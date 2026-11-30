@@ -922,7 +922,26 @@ function recordOutgoing(id, chatId, text, sentBy, ts = now()) {
 // Sinkron label ke WhatsApp Business (satu arah: aplikasi → WA)
 // ======================================================================
 const labelSync = { lastError: null, lastOkAt: null };
-async function waEnsureLabel(label) {
+// Operasi label ke WhatsApp dijalankan satu per satu dengan jeda, supaya tidak membanjiri
+// WhatsApp dengan perubahan beruntun (terlihat seperti bot). Label yang gagal dibuat tidak
+// dicoba ulang selama 1 jam, kecuali lewat tombol "Sinkron ulang".
+const LABEL_GAP_MS = Number(process.env.LABEL_GAP_MS || 1500);
+let labelChain = Promise.resolve(), labelLastAt = 0;
+const labelFailAt = new Map();
+function labelOp(fn) {
+  const run = labelChain.then(async () => {
+    const wait = labelLastAt + LABEL_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    try { return await fn(); } finally { labelLastAt = Date.now(); }
+  });
+  labelChain = run.catch(() => {});
+  return run;
+}
+async function waEnsureLabel(label, force = false) {
+  if (!force && !label.wa_label_id && Date.now() - (labelFailAt.get(label.id) || 0) < 3600000) return false;
+  return labelOp(() => waEnsureLabelNow(label));
+}
+async function waEnsureLabelNow(label) {
   const body = { name: label.name, color: WA_COLOR[label.color] ?? 0 };
   try {
     let r;
@@ -939,9 +958,11 @@ async function waEnsureLabel(label) {
     }
     if (!r.ok) throw new Error(`WAHA ${r.status}`);
     db.prepare('UPDATE labels SET wa_synced = 1 WHERE id = ?').run(label.id);
+    labelFailAt.delete(label.id);
     labelSync.lastOkAt = now(); labelSync.lastError = null;
     return true;
   } catch (e) {
+    labelFailAt.set(label.id, Date.now());
     db.prepare('UPDATE labels SET wa_synced = 0 WHERE id = ?').run(label.id);
     labelSync.lastError = `Label "${label.name}": ${e.message}`;
     return false;
@@ -949,7 +970,7 @@ async function waEnsureLabel(label) {
 }
 async function waDeleteLabel(waId) {
   if (!waId) return;
-  try { await waha('DELETE', `/api/${WAHA_SESSION}/labels/${encodeURIComponent(waId)}`); } catch { /* diabaikan */ }
+  try { await labelOp(() => waha('DELETE', `/api/${WAHA_SESSION}/labels/${encodeURIComponent(waId)}`)); } catch { /* diabaikan */ }
 }
 async function syncChatLabels(chatId) {
   if (channelOf(chatId) !== 'wa') return; // label WA Business hanya untuk chat WhatsApp
@@ -958,7 +979,7 @@ async function syncChatLabels(chatId) {
     for (const l of labels) if (!l.wa_label_id) await waEnsureLabel(l);
     const ids = db.prepare(`SELECT l.wa_label_id FROM contact_labels cl JOIN labels l ON l.id = cl.label_id
                             WHERE cl.chat_id = ? AND l.wa_label_id IS NOT NULL`).all(chatId).map((r) => ({ id: r.wa_label_id }));
-    const r = await waha('PUT', `/api/${WAHA_SESSION}/labels/chats/${encodeURIComponent(chatId)}/`, { labels: ids });
+    const r = await labelOp(() => waha('PUT', `/api/${WAHA_SESSION}/labels/chats/${encodeURIComponent(chatId)}/`, { labels: ids }));
     if (!r.ok) throw new Error(`WAHA ${r.status}`);
     labelSync.lastOkAt = now(); labelSync.lastError = null;
   } catch (e) {
@@ -967,7 +988,7 @@ async function syncChatLabels(chatId) {
 }
 async function syncAllLabels() {
   let ok = 0, fail = 0;
-  for (const l of db.prepare('SELECT * FROM labels').all()) (await waEnsureLabel(l)) ? ok++ : fail++;
+  for (const l of db.prepare('SELECT * FROM labels').all()) (await waEnsureLabel(l, true)) ? ok++ : fail++;
   const chats = db.prepare("SELECT DISTINCT cl.chat_id FROM contact_labels cl JOIN contacts c ON c.chat_id = cl.chat_id WHERE c.channel = 'wa'").all();
   for (const c of chats) await syncChatLabels(c.chat_id);
   return { labels: ok, failed: fail, chats: chats.length };
@@ -1031,9 +1052,16 @@ function schedulePostTreatment(c, user) {
 // Login & hak akses
 // ======================================================================
 function sign(value) { return crypto.createHmac('sha256', APP_SECRET).update(value).digest('base64url'); }
-function makeToken(userId) {
-  const v = `${userId}.${now() + 12 * 3600 * 1000}`;
+// Sesi browser 12 jam; sesi di aplikasi Android 30 hari (diperpanjang otomatis selama dipakai),
+// supaya CS tidak tiba-tiba diminta login lagi di HP.
+const SESSION_WEB = 12 * 3600 * 1000, SESSION_APP = 30 * 86400000;
+function makeToken(userId, ttl = SESSION_WEB) {
+  const v = `${userId}.${now() + ttl}`;
   return `${v}.${sign(v)}`;
+}
+function setSid(res, userId, app) {
+  const ttl = app ? SESSION_APP : SESSION_WEB;
+  res.setHeader('Set-Cookie', `sid=${encodeURIComponent(makeToken(userId, ttl))}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${ttl / 1000}${COOKIE_SECURE ? '; Secure' : ''}`);
 }
 function readToken(token) {
   if (!token) return null;
@@ -1167,7 +1195,7 @@ app.post('/webhook/waha', express.json({ limit: '10mb' }), (req, res) => {
   const evt = req.body || {};
   (async () => {
     if (evt.event === 'message' || evt.event === 'message.any') await saveIncomingEvent(evt);
-    else if (evt.event === 'session.status') broadcast({ type: 'wa', status: evt.payload?.status });
+    else if (evt.event === 'session.status') onWaStatus(evt.payload?.status, evt.me || evt.payload?.me);
   })().catch((e) => console.error('Gagal memproses webhook:', e));
 });
 
@@ -1220,8 +1248,8 @@ app.post('/api/login', async (req, res) => {
     return res.status(401).json({ error: 'Nama atau password salah' });
   }
   loginAttempts.delete(key);
-  audit(u.name, 'login');
-  res.setHeader('Set-Cookie', `sid=${encodeURIComponent(makeToken(u.id))}; HttpOnly; Path=/; SameSite=Lax; Max-Age=43200${COOKIE_SECURE ? '; Secure' : ''}`);
+  audit(u.name, 'login', null, req.body?.app ? 'Aplikasi Android' : null);
+  setSid(res, u.id, !!req.body?.app);
   res.json({ ok: true });
 });
 app.post('/api/logout', (req, res) => {
@@ -1255,8 +1283,13 @@ app.post('/api/mobile/logout', (req, res) => {
 });
 
 app.use('/api', (req, res, next) => {
-  const u = loadUser(readToken(getCookie(req, 'sid')));
+  const tok = getCookie(req, 'sid');
+  const u = loadUser(readToken(tok));
   if (!u) return res.status(401).json({ error: 'Silakan login' });
+  // Perpanjang sesi yang masih dipakai: aplikasi bila sisa < 25 hari, browser bila sisa < 6 jam.
+  const left = Number(String(tok).split('.')[1]) - now();
+  const inApp = req.get('X-MAC-App') === '1';
+  if (inApp ? left < SESSION_APP - 5 * 86400000 : left < 6 * 3600 * 1000) setSid(res, u.id, inApp);
   req.u = u;
   req.user = u.name;
   next();
@@ -1838,10 +1871,19 @@ app.delete('/api/labels/:id', need('manage_settings'), async (req, res) => {
   for (const c of chats) syncChatLabels(c.chat_id);
   res.json({ ok: true });
 });
-app.post('/api/labels/sync', need('manage_settings'), async (req, res) => {
-  const r = await syncAllLabels();
-  audit(req.user, 'label_sync', null, `${r.labels} label, ${r.chats} chat`);
-  res.json({ ...r, sync: labelSync });
+// Sinkron ulang berjalan di latar (pelan, berjeda) dan memberi kabar lewat realtime saat selesai.
+let labelSyncRunning = false;
+app.post('/api/labels/sync', need('manage_settings'), (req, res) => {
+  if (labelSyncRunning) return res.json({ running: true });
+  labelSyncRunning = true;
+  const ops = db.prepare('SELECT COUNT(*) AS n FROM labels').get().n
+    + db.prepare("SELECT COUNT(DISTINCT cl.chat_id) AS n FROM contact_labels cl JOIN contacts c ON c.chat_id = cl.chat_id WHERE c.channel = 'wa'").get().n;
+  const by = req.user;
+  syncAllLabels().then((r) => {
+    audit(by, 'label_sync', null, `${r.labels} label, ${r.chats} chat`);
+    broadcast({ type: 'label_sync', ...r });
+  }).catch(() => {}).finally(() => { labelSyncRunning = false; });
+  res.json({ started: true, minutes: Math.max(1, Math.ceil((ops * LABEL_GAP_MS) / 60000)) });
 });
 
 // ---------- Balasan cepat ----------
@@ -1994,7 +2036,7 @@ const AUDIT_TYPES = {
   user_create: 'Menambah pengguna', user_update: 'Mengubah pengguna', user_delete: 'Menghapus pengguna',
   device_register: 'Mendaftarkan HP Android', device_logout: 'Keluar dari HP Android',
   call: 'Menelepon pelanggan', ad_click: 'Masuk dari iklan', auto_assign: 'Dibagikan otomatis ke CS', duty: 'Mengubah status siap', assign_settings: 'Mengubah pembagian otomatis',
-  wa_logout: 'Memutus WhatsApp', wa_connect: 'Menyambungkan WhatsApp',
+  wa_logout: 'Memutus WhatsApp', wa_dropped: 'WhatsApp terputus sendiri', wa_connect: 'Menyambungkan WhatsApp',
   role_create: 'Menambah role', role_update: 'Mengubah role', role_delete: 'Menghapus role',
   label_create: 'Menambah label', label_update: 'Mengubah label master', label_delete: 'Menghapus label', label_sync: 'Sinkron label WA',
   branch_create: 'Menambah cabang', branch_update: 'Mengubah cabang', branch_delete: 'Menghapus cabang',
@@ -2125,6 +2167,37 @@ async function blastTick() {
 }
 
 // ---------- Koneksi WhatsApp ----------
+// ---------- Riwayat & peringatan koneksi WhatsApp ----------
+// Setiap perubahan status dicatat. Kalau WhatsApp terputus tanpa ada yang menekan "Putuskan"
+// di aplikasi (mis. perangkat dikeluarkan dari HP), admin & supervisor langsung diberi tahu.
+const waConn = { status: null, since: null, manualAt: 0, lastAlertAt: 0 };
+db.exec(`CREATE TABLE IF NOT EXISTS wa_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, status TEXT, prev TEXT, note TEXT)`);
+const WA_DOWN = new Set(['FAILED', 'SCAN_QR_CODE', 'STOPPED']);
+function onWaStatus(status, me) {
+  if (!status) return;
+  broadcast({ type: 'wa', status });
+  const prev = waConn.status ?? db.prepare('SELECT status FROM wa_events ORDER BY id DESC LIMIT 1').get()?.status ?? null;
+  if (status === prev) return;
+  waConn.status = status; waConn.since = now();
+  const manual = now() - waConn.manualAt < 90000;
+  let note = null;
+  if (prev === 'WORKING' && WA_DOWN.has(status)) note = manual ? 'Diputus lewat MAC Inbox' : 'Terputus sendiri (mis. perangkat dikeluarkan dari HP, atau WhatsApp memutus perangkat tertaut)';
+  if (status === 'WORKING' && me?.id) note = `Terhubung +${String(me.id).split('@')[0]}`;
+  db.prepare('INSERT INTO wa_events (ts, status, prev, note) VALUES (?, ?, ?, ?)').run(now(), status, prev, note);
+  db.prepare('DELETE FROM wa_events WHERE id <= (SELECT MAX(id) - 200 FROM wa_events)').run();
+  if (prev === 'WORKING' && WA_DOWN.has(status) && !manual) {
+    audit(null, 'wa_dropped', null, status);
+    if (now() - waConn.lastAlertAt > 10 * 60000) {
+      waConn.lastAlertAt = now();
+      for (const u of db.prepare('SELECT u.name, r.perms FROM users u JOIN roles r ON r.id = u.role_id WHERE u.active = 1').all()) {
+        const perms = JSON.parse(u.perms || '[]');
+        if (perms.includes('manage_settings') || perms.includes('supervise')) {
+          mobileNotify(u.name, { type: 'transfer', kind: 'alert', chatId: '', channel: 'wa', name: '⚠️ WhatsApp klinik terputus', text: 'Pesan pelanggan tidak masuk. Buka Pengaturan › Koneksi WhatsApp dan scan QR lagi.', ts: now() });
+        }
+      }
+    }
+  }
+}
 // Semua kontrol sesi lewat API WAHA, tanpa restart container.
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waStatus() {
@@ -2153,7 +2226,13 @@ async function waSettle() {
 }
 
 app.get('/api/wa/status', async (req, res) => {
-  try { res.json(await waStatus()); } catch { res.json({ status: 'WAHA_OFFLINE' }); }
+  let s;
+  try { s = await waStatus(); } catch { s = { status: 'WAHA_OFFLINE' }; }
+  if (s.status !== 'WAHA_OFFLINE') onWaStatus(s.status, s.me); // juga menangkap perubahan yang webhooknya terlewat
+  res.json(s);
+});
+app.get('/api/wa/events', need('manage_settings', 'supervise'), (req, res) => {
+  res.json(db.prepare('SELECT ts, status, prev, note FROM wa_events ORDER BY id DESC LIMIT 15').all());
 });
 // Sambungkan: memulai sesi sampai QR muncul. Sesi yang gagal (mis. sudah diputus dari HP)
 // dibersihkan dulu supaya QR baru bisa tampil.
@@ -2173,6 +2252,7 @@ app.post('/api/wa/start', need('manage_settings'), async (req, res) => {
 app.post('/api/wa/logout', need('manage_settings'), async (req, res) => {
   try {
     const before = await waStatus();
+    waConn.manualAt = now();
     await waLogout();
     await sleepMs(800);
     let s = await waStatus();
