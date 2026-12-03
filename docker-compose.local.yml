@@ -49,6 +49,9 @@ services:
       - THREADS_ACCESS_TOKEN=${THREADS_ACCESS_TOKEN:-}
       - THREADS_USERNAME=${THREADS_USERNAME:-}
       - META_ADS_TOKEN=${META_ADS_TOKEN:-}
+      # Bot asisten malam (opsional, lihat BOT.md); kosong = pakai key yang diisi di Pengaturan
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
     volumes:
       - inbox_data:/data
     depends_on:
