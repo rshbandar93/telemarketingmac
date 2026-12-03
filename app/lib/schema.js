@@ -201,6 +201,16 @@ export const MIGRATIONS = [
       addColumn(db, 'branches', 'hours_note', 'TEXT');
     },
   },
+  {
+    version: '2026.12.03-4',
+    name: 'Balasan otomatis WhatsApp Business/Meta dan perkiraan campaign',
+    up(db) {
+      // Tidak ada pengisian mundur: pesan lama baru ditandai "balasan otomatis" setelah admin
+      // mendaftarkan teksnya (lihat /api/auto-replies), karena data lama tidak membawa tandanya.
+      addColumn(db, 'contacts', 'campaign_guess', 'TEXT');     // nama campaign perkiraan (bukan dari data iklan)
+      addColumn(db, 'contacts', 'campaign_guess_via', 'TEXT'); // asal perkiraan: balasan otomatis / pesan pertama
+    },
+  },
 ];
 
 // Setiap start: lengkapi kolom v3.5 untuk baris yang ditulis versi lama (mis. setelah rollback lalu

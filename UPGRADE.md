@@ -106,8 +106,8 @@ Skrip menyalin database yang sedang jalan (VACUUM INTO, konsisten walau WAL akti
 
 1. Umumkan ke CS: 5 menit tidak bisa kirim chat. Pesan yang masuk selama itu tetap ditampung WAHA dan masuk setelah aplikasi hidup.
 2. `bash upgrade-mac.sh` (membuat backup `backups/inbox-sebelum-upgrade-*.db`).
-3. Saat start, aplikasi otomatis membuat backup kedua di volume data (`/data/backups/sebelum-migrasi-*.db`), mengecek integritasnya, lalu menjalankan migrasi. Log: `docker compose logs app | grep Migrasi` → tiga baris `Migrasi 2026.12.03-1/2/3`.
-4. `curl -s localhost:8080/api/health` → `"version":"3.5.0"`.
+3. Saat start, aplikasi otomatis membuat backup kedua di volume data (`/data/backups/sebelum-migrasi-*.db`), mengecek integritasnya, lalu menjalankan migrasi. Log: `docker compose logs app | grep Migrasi` → baris `Migrasi 2026.12.03-1` s.d. `-4` (yang belum pernah jalan saja).
+4. `curl -s localhost:8080/api/health` → `"version":"3.5.1"`.
 
 ### Tahap 2 — Cek (bot masih mati)
 
@@ -158,6 +158,15 @@ bash upgrade-mac.sh               # build ulang dengan data yang sama
 ```
 
 Database tetap bisa dipakai versi lama (kolom baru diabaikan). Untuk kembali persis ke data sebelum upgrade, pulihkan file `backups/inbox-sebelum-upgrade-*.db` (minta bantuan DevOps). Setelah masalah beres: `git checkout main -- .` lalu upgrade lagi.
+
+## Ringkasan perubahan v3.5.1
+
+| Perubahan | Catatan |
+| --- | --- |
+| Balasan otomatis WhatsApp Business / Meta tampil di chat sebagai **⚙ Balasan otomatis WA/Meta** | Tidak dihitung respons CS, tidak memulai reminder "belum membalas", tidak menghentikan bot |
+| Pengaturan › **Balasan otomatis WhatsApp Business / Meta** | Tempel teks salam/away/balasan iklan, isi campaign (opsional). Ada **usulan** dari teks keluar yang sama persis di ≥3 chat. Saat disimpan, pesan lama yang cocok ikut diperbaiki dan SLA-nya dihitung ulang |
+| **Perkiraan campaign** (≈) bila data iklan Meta tidak ikut di chat | Dari campaign pada teks balasan otomatis, atau dari pesan pertama pasien yang cocok tepat satu item katalog bot. Ditandai "perkiraan", tidak menimpa data iklan asli |
+| Migrasi `2026.12.03-4` | Tambah kolom `contacts.campaign_guess`, `campaign_guess_via`; tanpa pengisian mundur |
 
 ## Ringkasan perubahan v3.5
 

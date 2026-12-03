@@ -113,6 +113,11 @@
   .msg .meta { font-size: 11px; color: var(--muted); text-align: right; margin-top: 2px; }
   .msg.bot { background: #efeafe; }
   .msg.direct { box-shadow: inset 0 0 0 1.5px #9cc9a8; }
+  .msg.auto { background: #f1f3f6; color: #3b4352; box-shadow: inset 0 0 0 1px #d5dae2; }
+  .adchip.guess, .badge.guess { background: #fff6e0; color: #7a5600; }
+  .ar-row { display: grid; grid-template-columns: 1fr 200px auto; gap: 8px; align-items: start; margin-bottom: 8px; }
+  .ar-row textarea { min-height: 54px; }
+  #arCand .h { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--gold); }
   .src { font-weight: 600; }
   #composer { position: relative; }
   #emojiBtn { font-size: 18px; padding: 4px 9px; }
@@ -650,6 +655,13 @@
           </div>
           <div class="stat">Warna timer: sampai batas SLA normal, lewat SLA kuning (peringatan), lewat 15 menit oranye (prioritas), lewat 30 menit merah (kritis).</div>
         </div>
+        <div class="card" id="arCard">
+          <div class="row"><h2>Balasan otomatis WhatsApp Business / Meta</h2><span class="spacer"></span><span class="stat" id="arStat"></span></div>
+          <div class="stat">Salam otomatis, pesan di luar jam, atau balasan otomatis iklan yang dikirim akun WhatsApp klinik sendiri. Daftarkan teksnya di sini supaya tampil di chat sebagai <b>Balasan otomatis</b> (bukan balasan CS), tidak dihitung waktu respons CS, dan tidak menghentikan bot. Isi <b>Campaign</b> kalau teks itu khusus satu promo, supaya agent tahu pasien datang dari campaign mana walau data iklan tidak ikut.</div>
+          <div id="arList" style="margin-top:10px"></div>
+          <div class="toolbar"><button class="small" id="arAdd">+ Tambah teks</button><span class="spacer"></span><button id="arSave">Simpan daftar</button></div>
+          <div id="arCand"></div>
+        </div>
         <div class="card" id="botCard">
           <div class="row"><h2>Bot &amp; asisten malam</h2><span class="spacer"></span><span class="stat" id="botNow"></span></div>
           <div class="stat">Bot menjawab dari <b>katalog resmi</b> di bawah (promo, layanan, harga, cabang, FAQ). Harga, status booking, dan pengalihan ke CS selalu diputuskan aplikasi. Bot berhenti begitu CS membalas (dari inbox atau langsung dari WhatsApp) atau mengambil tiket. Pertanyaan medis, keluhan, minta admin, atau minta harga khusus langsung dialihkan ke CS.</div>
@@ -1076,6 +1088,7 @@ async function loadChats() {
     if (c.status !== 'Aktif') chips.push(el('span', { class: 'badge' }, c.status));
     if (c.branch_name) chips.push(el('span', { class: 'badge branch' }, c.branch_name));
     if (c.ad_at) chips.push(el('span', { class: 'badge ad', title: adName(c) }, '📣 Iklan'));
+    else if (c.campaign_guess) chips.push(el('span', { class: 'badge guess', title: `Perkiraan dari ${c.campaign_guess_via || 'teks chat'}` }, `≈ ${c.campaign_guess}`));
     if (c.bot_state === 'active') chips.push(el('span', { class: 'badge bot', title: 'Dijawab asisten bot' }, '🤖 Bot'));
     if (c.bot_state === 'handoff') chips.push(el('span', { class: 'badge handoff', title: c.handoff_reason || '' }, '⇢ Perlu CS'));
     if (c.booking_status === 'Menunggu konfirmasi CS') chips.push(el('span', { class: 'badge bookreq' }, 'Booking menunggu'));
@@ -1119,6 +1132,7 @@ async function loadConversation(scroll) {
   renderBotBox(c);
   if (c.ad_at) $('cPhone').append(c.ad_url ? el('a', { class: 'adchip', href: c.ad_url, target: '_blank', rel: 'noopener', title: 'Buka iklan / post yang diklik pelanggan' }, `📣 ${adName(c)}`)
     : el('span', { class: 'adchip' }, `📣 ${adName(c)}`));
+  else if (c.campaign_guess) $('cPhone').append(el('span', { class: 'adchip guess', title: `Perkiraan dari ${c.campaign_guess_via || 'teks chat'}, bukan dari data iklan Meta` }, `≈ ${c.campaign_guess} (perkiraan)`));
   $('cSlaTimer').innerHTML = ''; const pill = slaPill(c); if (pill) $('cSlaTimer').append(pill);
   $('cOwner').textContent = c.assigned_to ? `Dipegang ${c.assigned_to}` : 'Belum diambil';
   $('cOwner').classList.toggle('hidden', !c.assigned_to && !can('manage_tickets'));
@@ -1168,8 +1182,9 @@ async function loadConversation(scroll) {
     const viaHp = chOf(c) === 'wa' ? 'Tidak diketahui' : chOf(c) === 'ig' ? 'Aplikasi IG' : 'Threads';
     const who = !m.from_me ? null : m.source === 'bot' ? el('span', { class: 'src' }, '🤖 Bot')
       : m.source === 'wa_direct' ? el('span', { class: 'src', title: 'Dibalas langsung dari aplikasi WhatsApp' }, `WhatsApp langsung · ${m.sender_device || 'pengirim tidak diketahui'}`)
+      : m.source === 'auto' ? el('span', { class: 'src', title: 'Dikirim otomatis oleh WhatsApp Business / Meta, bukan oleh CS' }, '⚙ Balasan otomatis WA/Meta')
       : m.source === 'blast' ? 'Blast' : (m.sent_by || viaHp);
-    box.append(el('div', { class: 'msg' + (m.from_me ? ' me' : '') + (m.source === 'blast' || m.sent_by === 'Blast' ? ' blast' : '') + (m.source === 'bot' ? ' bot' : '') + (m.source === 'wa_direct' ? ' direct' : '') + (m.status === 'failed' ? ' failed' : '') }, ctxEl, media, m.body || '',
+    box.append(el('div', { class: 'msg' + (m.from_me ? ' me' : '') + (m.source === 'blast' || m.sent_by === 'Blast' ? ' blast' : '') + (m.source === 'bot' ? ' bot' : '') + (m.source === 'wa_direct' ? ' direct' : '') + (m.source === 'auto' ? ' auto' : '') + (m.status === 'failed' ? ' failed' : '') }, ctxEl, media, m.body || '',
       el('div', { class: 'meta' }, who, who ? ' · ' : '', fmtTime(m.ts) + st)));
   }
   if (scroll || nearBottom) box.scrollTop = box.scrollHeight;
@@ -1259,7 +1274,9 @@ function fillDetail(c, manage) {
   fillBotInfo(c);
   const ab = $('fAdBox');
   ab.innerHTML = '';
-  ab.classList.toggle('hidden', !c.ad_at);
+  ab.classList.toggle('hidden', !c.ad_at && !c.campaign_guess);
+  if (!c.ad_at && c.campaign_guess) ab.append(el('div', { class: 'h' }, 'PERKIRAAN CAMPAIGN'), el('b', {}, c.campaign_guess),
+    el('div', { class: 'stat' }, `Ditebak dari ${c.campaign_guess_via || 'teks chat'}. Data iklan Meta tidak ikut di chat ini, jadi pastikan ke pasien.`));
   const an = c.ad_at ? adName(c) : '';
   if (c.ad_at) ab.append(...[el('div', { class: 'h' }, 'DATANG DARI IKLAN'),
     el('b', {}, an),
@@ -1590,7 +1607,7 @@ async function loadSettings() {
   $('sTplNoReply').value = s.tpl_no_reply; $('sTplH1').value = s.tpl_h1; $('sTplH7').value = s.tpl_h7; $('sTplH30').value = s.tpl_h30;
   $('sLogoPreview').classList.toggle('hidden', !s.has_logo); $('sLogoDel').classList.toggle('hidden', !s.has_logo);
   if (s.has_logo) $('sLogoPreview').src = `/clinic-logo?t=${Date.now()}`;
-  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign(); renderWaEvents(); renderBot();
+  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign(); renderWaEvents(); renderBot(); renderAutoReplies();
 }
 async function renderChannels() {
   const box = $('channelBox');
@@ -1668,6 +1685,35 @@ async function renderWaEvents() {
 const DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const MODE_TEXT = { off: 'Mati', faq: 'FAQ jam operasional', night: 'Asisten malam' };
 let botEdit = { cat: null, faq: null };
+// ----- Balasan otomatis WhatsApp Business / Meta -----
+let arItems = [];
+function arRow(it, i) {
+  const ta = el('textarea', { placeholder: 'Tempel teks balasan otomatis persis seperti yang terkirim' }); ta.value = it.text || '';
+  ta.oninput = () => { arItems[i].text = ta.value; };
+  const cp = el('input', { placeholder: 'Campaign (opsional)' }); cp.value = it.campaign || '';
+  cp.oninput = () => { arItems[i].campaign = cp.value; };
+  return el('div', { class: 'ar-row' }, ta, cp, el('button', { class: 'small danger', onclick: () => { arItems.splice(i, 1); drawAr(); } }, 'Hapus'));
+}
+function drawAr(cands = null) {
+  const box = $('arList'); box.innerHTML = '';
+  if (!arItems.length) box.append(el('div', { class: 'stat' }, 'Belum ada teks. Tambahkan, atau pilih dari usulan di bawah.'));
+  arItems.forEach((it, i) => box.append(arRow(it, i)));
+  if (cands) {
+    const cb = $('arCand'); cb.innerHTML = '';
+    if (cands.length) cb.append(el('div', { class: 'h', style: 'margin-top:12px' }, 'USULAN: teks keluar dari HP yang sama persis di banyak chat (60 hari)'),
+      ...cands.map((c) => el('div', { class: 'row', style: 'gap:8px;margin:6px 0;align-items:flex-start' },
+        el('div', { style: 'flex:1;white-space:pre-wrap;font-size:13px' }, c.body.length > 220 ? c.body.slice(0, 220) + '…' : c.body),
+        el('span', { class: 'stat' }, `${c.chats} chat`),
+        el('button', { class: 'small', onclick: () => { arItems.push({ text: c.body, campaign: '' }); drawAr(); toast('Ditambahkan. Tekan Simpan daftar.'); } }, 'Ini otomatis'))));
+  }
+}
+async function renderAutoReplies() {
+  if (!can('manage_settings') || !$('arCard')) return;
+  const r = await api('/api/auto-replies');
+  arItems = r.items.map((x) => ({ ...x }));
+  $('arStat').textContent = `30 hari: ${r.stats30d.n} balasan otomatis di ${r.stats30d.chats} chat`;
+  drawAr(r.candidates);
+}
 async function renderBot() {
   if (!can('manage_settings')) return;
   let d; try { d = await api('/api/bot'); } catch { return; }
@@ -2035,6 +2081,15 @@ async function boot() {
   setInterval(refreshWa, 60000);
 }
 boot();
+
+$('arAdd').onclick = () => { arItems.push({ text: '', campaign: '' }); drawAr(); };
+$('arSave').onclick = async () => {
+  try {
+    const r = await api('/api/auto-replies', { method: 'PUT', body: { items: arItems } });
+    toast(r.reclassified.messages ? `Disimpan. ${r.reclassified.messages} pesan lama di ${r.reclassified.contacts} chat ditandai balasan otomatis.` : 'Daftar balasan otomatis disimpan');
+    renderAutoReplies();
+  } catch (e) { alert(e.message); }
+};
 </script>
 </body>
 </html>

@@ -41,7 +41,7 @@ await api('s', '/api/login', { method: 'POST', body: { user: 'Budi', pass: 'pass
 
 console.log('0. Migrasi');
 const mig = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((r) => r.version);
-check('3 migrasi v3.5 tercatat', mig.join(',') === '2026.12.03-1,2026.12.03-2,2026.12.03-3', mig);
+check('migrasi v3.5 tercatat', mig.join(',').startsWith('2026.12.03-1,2026.12.03-2,2026.12.03-3'), mig);
 check('bot bawaan mati', (await api('a', '/api/bot')).j.now.mode === 'off');
 
 console.log('1. Emoji');

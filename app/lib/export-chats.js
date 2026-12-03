@@ -25,7 +25,7 @@ export function maskPhone(p) {
   return '+' + s.slice(0, 5) + '*'.repeat(Math.max(3, s.length - 8)) + s.slice(-3);
 }
 export const convId = (chatId) => 'C-' + crypto.createHash('sha1').update(String(chatId)).digest('hex').slice(0, 10).toUpperCase();
-const SOURCE_LABEL = { customer: 'Pelanggan', inbox: 'CS inbox', wa_direct: 'WhatsApp langsung', bot: 'Bot', blast: 'Blast' };
+const SOURCE_LABEL = { customer: 'Pelanggan', inbox: 'CS inbox', wa_direct: 'WhatsApp langsung', bot: 'Bot', blast: 'Blast', auto: 'Balasan otomatis WA Business/Meta' };
 const CHANNEL_LABEL = { wa: 'WhatsApp', ig: 'Instagram', th: 'Threads' };
 const mins = (a, b) => (a && b && b >= a ? Math.round((b - a) / 60000) : '');
 // Teks literal: string apa adanya (karakter kontrol yang tidak sah di XML dibuang).
@@ -105,15 +105,15 @@ export async function buildChatExport({ db, filters: f, user, stream, clinicName
   ws.getRow(1).eachCell((c) => { c.font = head.font; c.fill = head.fill; });
   ws.getRow(1).commit();
   const msgStmt = db.prepare(`SELECT m.id, m.chat_id, m.ts, m.from_me, m.body, m.has_media, m.sent_by, m.source, m.sender_device,
-      c.name, c.phone, c.handle, c.assigned_to, c.branch_id, c.channel, c.source AS lead_source, c.ad_code, c.ad_id, c.ad_title, c.ad_campaign, c.ad_body
+      c.name, c.phone, c.handle, c.assigned_to, c.branch_id, c.channel, c.source AS lead_source, c.ad_code, c.ad_id, c.ad_title, c.ad_campaign, c.ad_body, c.campaign_guess
     FROM messages m JOIN contacts c ON c.chat_id = m.chat_id WHERE ${sql} ORDER BY m.chat_id, m.ts, m.rowid`);
   let nMsg = 0;
   const convs = new Map();
   for (const m of msgStmt.iterate(...params)) {
     nMsg++;
     const src = m.from_me ? (m.source || null) : 'customer';
-    const sender = !m.from_me ? 'Pelanggan' : src === 'inbox' ? (m.sent_by || '') : src === 'wa_direct' ? (m.sender_device ? `Akun WA klinik · ${m.sender_device}` : 'Akun WA klinik · pengirim tidak diketahui') : src === 'bot' ? 'Bot' : src === 'blast' ? 'Blast' : (m.sent_by || '');
-    const adName = m.ad_campaign || m.ad_title || (m.ad_body ? String(m.ad_body).slice(0, 60) : '');
+    const sender = !m.from_me ? 'Pelanggan' : src === 'inbox' ? (m.sent_by || '') : src === 'wa_direct' ? (m.sender_device ? `Akun WA klinik · ${m.sender_device}` : 'Akun WA klinik · pengirim tidak diketahui') : src === 'bot' ? 'Bot' : src === 'auto' ? 'Otomatis (WA Business/Meta)' : src === 'blast' ? 'Blast' : (m.sent_by || '');
+    const adName = m.ad_campaign || m.ad_title || (m.ad_body ? String(m.ad_body).slice(0, 60) : '') || (m.campaign_guess ? `≈ ${m.campaign_guess} (perkiraan)` : '');
     const phone = m.phone ? (f.unmask ? '+' + m.phone : maskPhone(m.phone)) : (m.handle ? '@' + m.handle : '');
     const row = ws.addRow([convId(m.chat_id), fmtJakarta(m.ts), m.from_me ? 'Keluar' : 'Masuk', src ? SOURCE_LABEL[src] || src : 'Tidak diketahui', sender,
       m.assigned_to || '', branches[m.branch_id] || '', CHANNEL_LABEL[m.channel] || '', m.lead_source || '',
@@ -147,7 +147,7 @@ export async function buildChatExport({ db, filters: f, user, stream, clinicName
     try { const b = c.booking_request ? JSON.parse(c.booking_request) : null; if (b) br = [b.service, b.branch, b.day, b.time].filter(Boolean).join(' · ') + (b.status === 'waiting_cs' ? ' (menunggu konfirmasi CS)' : b.status === 'confirmed' ? ' (terkonfirmasi)' : ''); } catch {}
     const row = rs.addRow([convId(chatId), c.name || '', c.phone ? (f.unmask ? '+' + c.phone : maskPhone(c.phone)) : (c.handle ? '@' + c.handle : ''),
       CHANNEL_LABEL[c.channel] || '', branches[c.branch_id] || '', c.assigned_to || '', c.source || '', c.ad_code || c.ad_id || '',
-      c.ad_campaign || c.ad_title || (c.ad_body ? String(c.ad_body).slice(0, 60) : ''), c.status || '', nin, nout, fmtJakarta(c.first_in_at),
+      c.ad_campaign || c.ad_title || (c.ad_body ? String(c.ad_body).slice(0, 60) : '') || (c.campaign_guess ? `≈ ${c.campaign_guess} (perkiraan)` : ''), c.status || '', nin, nout, fmtJakarta(c.first_in_at),
       fmtJakarta(c.bot_first_answer_at), mins(c.first_in_at, c.bot_first_answer_at), fmtJakarta(c.handoff_at), c.handoff_reason || '',
       fmtJakarta(c.human_first_reply_at), mins(c.first_in_at, c.human_first_reply_at), c.booking_status || '', fmtJakarta(c.booking_confirmed_at), br, c.ad_check || '']
       .map((v) => (typeof v === 'number' ? v : lit(v))));

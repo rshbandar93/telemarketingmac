@@ -113,6 +113,7 @@ const REMINDER_OUTCOMES = ['Berhasil dihubungi', 'Tidak ada respons', 'Minta dih
 
 const DEFAULT_SETTINGS = {
   ...BOT_DEFAULTS,
+  auto_replies: '[]',        // balasan otomatis WA Business/Meta: [{ text, campaign }]
   clinic_name: 'Klinik',
   sla_minutes: '5',
   auto_assign: '0',          // pembagian chat otomatis: 1 aktif, 0 mati
@@ -359,6 +360,98 @@ function senderDevice(p) {
   return m[1] === '0' ? 'HP utama klinik' : `Perangkat tertaut lain (#${m[1]})`;
 }
 const HUMAN_SOURCES = new Set(['inbox', 'wa_direct']);
+
+// ----------------------------------------------------------------------
+// Balasan otomatis WhatsApp Business / Meta (salam, pesan di luar jam, balasan iklan)
+// ----------------------------------------------------------------------
+// Pesan ini dikirim oleh akun WA klinik sendiri, jadi sampai ke inbox sebagai "keluar" tanpa
+// pengirim inbox. Tanpa penanda ia terlihat seperti balasan manusia dari HP (WhatsApp langsung),
+// merusak SLA dan menghentikan bot. Dikenali dari:
+//   1. teks yang didaftarkan admin (Pengaturan › Balasan otomatis), dicocokkan setelah dinormalkan;
+//   2. tanda "automated" bila ada di data WhatsApp. Nama field ini tidak didokumentasikan WAHA,
+//      jadi dicari secara umum dan payload contohnya disimpan di raw_events untuk dicek.
+const normText = (t) => String(t || '').normalize('NFC').toLowerCase().replace(/\*|_|~/g, '').replace(/\s+/g, ' ').trim();
+function autoReplyList() {
+  try {
+    const v = JSON.parse(rawSettings().auto_replies || '[]');
+    return Array.isArray(v) ? v.filter((x) => x && typeof x.text === 'string' && x.text.trim()) : [];
+  } catch { return []; }
+}
+function matchAutoReply(body, list = autoReplyList()) {
+  const b = normText(body);
+  if (!b) return null;
+  for (const it of list) {
+    const t = normText(it.text);
+    if (!t) continue;
+    // Sama persis, atau salah satu memuat yang lain (WA kadang menambah/mengurangi baris akhir).
+    if (b === t || (t.length >= 30 && b.length >= 30 && (b.includes(t) || t.includes(b)))) return it;
+  }
+  return null;
+}
+const AUTO_KEY = /automat|autoreply|auto_reply|awaymessage|away_message/i;
+function autoFlagKey(obj, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 6) return null;
+  for (const [k, v] of Object.entries(obj)) {
+    if (AUTO_KEY.test(k) && (v === true || v === 1 || v === 'true' || (v && typeof v === 'object' && !Array.isArray(v)))) return k;
+    if (v && typeof v === 'object') { const f = autoFlagKey(v, depth + 1); if (f) return f; }
+  }
+  return null;
+}
+// Perkiraan campaign bila chat tidak membawa data iklan: dari campaign yang dipasangkan admin pada
+// teks balasan otomatis, atau dari katalog resmi (nama/kata kunci) yang cocok TEPAT satu item.
+function guessCampaign(chatId, text, via, direct = null) {
+  const c = db.prepare('SELECT ad_id, ad_title, ad_campaign, campaign_guess FROM contacts WHERE chat_id = ?').get(chatId);
+  if (!c || c.ad_id || c.ad_title || c.ad_campaign || c.campaign_guess) return null;
+  let name = direct ? String(direct).trim().slice(0, 200) : null;
+  if (!name) {
+    const t = normText(text);
+    if (!t) return null;
+    const hits = db.prepare('SELECT name, keywords FROM bot_catalog WHERE active = 1').all().filter((it) => {
+      const keys = [it.name, ...String(it.keywords || '').split(',')].map(normText).filter((k) => k.length >= 4);
+      return keys.some((k) => t.includes(k));
+    });
+    if (hits.length !== 1) return null;
+    name = hits[0].name;
+  }
+  db.prepare('UPDATE contacts SET campaign_guess = ?, campaign_guess_via = ? WHERE chat_id = ?').run(name, via, chatId);
+  audit(null, 'campaign_guess', chatId, `${name} (dari ${via})`);
+  return name;
+}
+// Pesan "WhatsApp langsung" yang mungkin balasan otomatis: teks keluar yang sama persis di banyak chat.
+function autoReplyCandidates() {
+  const known = autoReplyList();
+  return db.prepare(`SELECT body, COUNT(*) AS n, COUNT(DISTINCT chat_id) AS chats, MAX(ts) AS last_ts FROM messages
+      WHERE from_me = 1 AND source = 'wa_direct' AND length(body) >= 15 AND ts > ?
+      GROUP BY body HAVING chats >= 3 ORDER BY chats DESC LIMIT 10`).all(now() - 60 * 86400000)
+    .filter((r) => !matchAutoReply(r.body, known));
+}
+// Setelah daftar berubah: pesan WhatsApp langsung yang ternyata otomatis dipindah ke sumber "auto",
+// dan waktu respons manusia pertama yang tercatat dari pesan itu dihitung ulang dari balasan manusia berikutnya.
+function reclassifyAutoReplies() {
+  const list = autoReplyList();
+  if (!list.length) return { messages: 0, contacts: 0 };
+  const rows = db.prepare("SELECT id, chat_id, body, ts FROM messages WHERE from_me = 1 AND source = 'wa_direct'").all()
+    .filter((m) => matchAutoReply(m.body, list));
+  const chats = new Set();
+  db.exec('BEGIN');
+  try {
+    for (const m of rows) {
+      db.prepare("UPDATE messages SET source = 'auto' WHERE id = ?").run(m.id);
+      chats.add(m.chat_id);
+    }
+    for (const chatId of chats) {
+      const c = db.prepare('SELECT first_in_at, first_reply_at, human_first_reply_at FROM contacts WHERE chat_id = ?').get(chatId);
+      if (!c) continue;
+      const next = db.prepare(`SELECT MIN(ts) AS t FROM messages WHERE chat_id = ? AND from_me = 1 AND ts >= ?
+          AND (source IN ('inbox', 'wa_direct') OR (source IS NULL AND COALESCE(sent_by, '') != 'Blast'))`).get(chatId, c.first_in_at || 0).t || null;
+      const autoTs = new Set(db.prepare("SELECT ts FROM messages WHERE chat_id = ? AND source = 'auto'").all(chatId).map((r) => r.ts));
+      if (c.first_reply_at && autoTs.has(c.first_reply_at)) db.prepare('UPDATE contacts SET first_reply_at = ? WHERE chat_id = ?').run(next, chatId);
+      if (c.human_first_reply_at && autoTs.has(c.human_first_reply_at)) db.prepare('UPDATE contacts SET human_first_reply_at = ? WHERE chat_id = ?').run(next, chatId);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return { messages: rows.length, contacts: chats.size };
+}
 const secretBox = makeSecretBox(APP_SECRET);
 // Dibuat di sini; fungsi yang dipakai bot (autoAssign, mobileNotify, dll.) adalah deklarasi fungsi.
 let bot = null;
@@ -374,22 +467,29 @@ async function saveIncomingEvent(evt, opts = {}) {
   if (!isPrivateChat(chatId)) return;
   chatId = resolveAlias(chatId);
 
-  // WAHA memberi detik. Untuk pesan pelanggan yang baru masuk, pakai jam terima supaya urutan tidak
+  // WAHA memberi detik. Untuk pesan yang baru masuk (live), pakai jam terima supaya urutan tidak
   // terbalik dengan balasan inbox (jam server). Pesan dari HP/histori memakai waktu kirim aslinya.
   const rawTs = toMs(p.timestamp);
-  const ts = !fromMe && !opts.history && Math.abs(now() - rawTs) < 60000 ? Math.max(rawTs, now()) : rawTs;
+  // Juga untuk kiriman langsung dari HP / balasan otomatis yang datang seketika: waktu WhatsApp hanya
+  // per detik, sehingga salam otomatis bisa tampil di atas pesan pasien yang memicunya.
+  const ts = !opts.history && Math.abs(now() - rawTs) < 60000 ? Math.max(rawTs, now()) : rawTs;
   const body = typeof p.body === 'string' ? p.body : '';
   const hasMedia = p.hasMedia ? 1 : 0;
   const id = p.id || `${chatId}_${ts}_${crypto.randomUUID()}`;
   const waKey = waKeyOf(id);
   // Sudah tercatat dengan ID WhatsApp yang sama (webhook berulang, histori dimuat ulang, kiriman inbox).
   if (waKey && q.byWaKey.get(waKey, chatId)) return { dup: true };
-  let source = fromMe ? null : 'customer', sentBy = null, device = null;
+  let source = fromMe ? null : 'customer', sentBy = null, device = null, autoHit = null;
   if (fromMe) {
     const own = takeExpectedOwn(chatId, body);
     if (own) { source = own.source; sentBy = own.user; }
     else if (q.recentOwnDup.get(chatId, body, ts)) return { dup: true };
-    else { source = 'wa_direct'; device = senderDevice(p); }
+    else {
+      device = senderDevice(p);
+      const flag = autoFlagKey(p._data);
+      autoHit = matchAutoReply(body) || (flag ? { flag } : null);
+      source = autoHit ? 'auto' : 'wa_direct';
+    }
   }
 
   const pushName = fromMe ? null : (p._data?.notifyName || p._data?.pushName || p._data?.Info?.PushName || null);
@@ -434,12 +534,19 @@ async function saveIncomingEvent(evt, opts = {}) {
   }
 
   const ad = !fromMe ? extractAd(p) : null;
-  if (isNew || ad || (!body && !hasMedia)) keepRaw(chatId, ad ? 'ad' : isNew ? 'first' : 'empty', p);
+  // Contoh payload untuk memastikan cara mengenali balasan otomatis: yang terdeteksi otomatis, dan
+  // kiriman dari HP yang menyusul pesan pelanggan dalam 20 detik (biasanya salam otomatis).
+  const quickDirect = source === 'wa_direct' && contact?.last_in_at && ts - contact.last_in_at > -5000 && ts - contact.last_in_at < 20000;
+  if (isNew || ad || (!body && !hasMedia) || autoHit || quickDirect) keepRaw(chatId, ad ? 'ad' : autoHit ? 'auto' : quickDirect ? 'direct_fast' : isNew ? 'first' : 'empty', p);
   const known = ad ? db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id) : null;
   const ctx = ad && !known ? applyAd(chatId, ad, ts) : null;
   const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, p.media?.url || null, p.media?.mimetype || null, ts, sentBy, null,
     ctx ? JSON.stringify(ctx) : null, source, waKey, device).changes > 0;
   finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted, source, history: !!opts.history });
+  if (inserted && channelOf(chatId) === 'wa') {
+    if (autoHit) guessCampaign(chatId, body, 'balasan otomatis', autoHit.campaign || null);
+    else if (!fromMe && !ad && q.getContact.get(chatId)?.first_in_at === ts) guessCampaign(chatId, body, 'pesan pertama pasien');
+  }
   return { inserted, source };
 }
 
@@ -456,7 +563,7 @@ function finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted,
       audit(null, 'opt_out', chatId);
     }
   }
-  if (fromMe && inserted && source !== 'bot' && source !== 'blast') {
+  if (fromMe && inserted && source !== 'bot' && source !== 'blast' && source !== 'auto') {
     afterOutgoing(chatId, ts, source === 'inbox' ? null : null, source);
     // Balasan manusia (termasuk langsung dari aplikasi WhatsApp) menghentikan bot di percakapan ini.
     if (HUMAN_SOURCES.has(source)) bot.humanTookOver(chatId, ts, source);
@@ -1321,7 +1428,7 @@ app.get('/api/chats', need('view_chats'), (req, res) => {
   if (filter === 'mine') { where.push('c.assigned_to = ?'); params.push(req.user); }
   if (filter === 'sla') { where.push("c.status = 'Aktif' AND c.last_in_at > COALESCE(c.last_out_at, 0) AND ? - c.last_in_at > ?"); params.push(now(), sla); }
   if (filter === 'waiting') { where.push("c.status = 'Aktif' AND c.last_in_at > COALESCE(c.last_out_at, 0)"); }
-  if (term) { where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.handle LIKE ? OR c.ad_code LIKE ? OR c.notes LIKE ? OR c.ad_title LIKE ? OR c.ad_campaign LIKE ? OR c.ad_id LIKE ?)'); params.push(...Array(8).fill(`%${term}%`)); }
+  if (term) { where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.handle LIKE ? OR c.ad_code LIKE ? OR c.notes LIKE ? OR c.ad_title LIKE ? OR c.ad_campaign LIKE ? OR c.ad_id LIKE ? OR c.campaign_guess LIKE ?)'); params.push(...Array(9).fill(`%${term}%`)); }
   if (CHANNELS[req.query.channel]) { where.push('c.channel = ?'); params.push(req.query.channel); }
   if (TEMPS[req.query.temp]) { where.push('c.temp = ?'); params.push(req.query.temp); }
   if (Number(req.query.label)) { where.push('EXISTS (SELECT 1 FROM contact_labels cl WHERE cl.chat_id = c.chat_id AND cl.label_id = ?)'); params.push(Number(req.query.label)); }
@@ -1721,6 +1828,23 @@ function botView() {
     handoffs7d: db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'bot_handoff' AND ts > ?").get(now() - 7 * 86400000).n,
   };
 }
+// Balasan otomatis WhatsApp Business / Meta
+app.get('/api/auto-replies', need('manage_settings'), (req, res) => {
+  const stats = db.prepare("SELECT COUNT(*) AS n, COUNT(DISTINCT chat_id) AS chats FROM messages WHERE source = 'auto' AND ts > ?").get(now() - 30 * 86400000);
+  const raw = db.prepare("SELECT COUNT(*) AS n FROM raw_events WHERE kind IN ('auto', 'direct_fast')").get().n;
+  res.json({ items: autoReplyList(), candidates: autoReplyCandidates(), stats30d: stats, samples: raw });
+});
+app.put('/api/auto-replies', need('manage_settings'), (req, res) => {
+  const items = (Array.isArray(req.body?.items) ? req.body.items : []).slice(0, 30)
+    .map((x) => ({ text: String(x?.text || '').trim().slice(0, 2000), campaign: String(x?.campaign || '').trim().slice(0, 200) || null }))
+    .filter((x) => x.text.length >= 5);
+  setSetting('auto_replies', JSON.stringify(items));
+  const r = reclassifyAutoReplies();
+  audit(req.user, 'auto_replies', null, `${items.length} teks; ${r.messages} pesan di ${r.contacts} chat ditandai balasan otomatis`);
+  if (r.messages) broadcast({ type: 'chat' });
+  res.json({ ok: true, items, reclassified: r });
+});
+
 app.get('/api/bot', need('manage_settings'), (req, res) => res.json(botView()));
 app.put('/api/bot', need('manage_settings'), (req, res) => {
   const b = req.body || {}, changed = [];
@@ -2190,7 +2314,7 @@ const AUDIT_TYPES = {
   reminder_reschedule: 'Menjadwalkan ulang reminder', reminder_cancel: 'Membatalkan reminder', export: 'Mengunduh laporan',
   user_create: 'Menambah pengguna', user_update: 'Mengubah pengguna', user_delete: 'Menghapus pengguna',
   device_register: 'Mendaftarkan HP Android', device_logout: 'Keluar dari HP Android',
-  call: 'Menelepon pelanggan', bot_handoff: 'Bot mengalihkan ke CS', bot_stop: 'Bot berhenti (staf mengambil alih)', bot_booking_request: 'Bot mencatat permintaan booking',
+  call: 'Menelepon pelanggan', bot_handoff: 'Bot mengalihkan ke CS', bot_stop: 'Bot berhenti (staf mengambil alih)', bot_booking_request: 'Bot mencatat permintaan booking', auto_replies: 'Mengubah daftar balasan otomatis', campaign_guess: 'Perkiraan campaign',
   booking_confirmed: 'Booking terkonfirmasi', ad_mismatch: 'Harga iklan tidak cocok dengan katalog', bot_ai_error: 'AI bot gagal', bot_ai_rejected: 'Jawaban AI ditolak validasi',
   bot_settings: 'Mengubah pengaturan bot', bot_catalog: 'Mengubah katalog bot', bot_faq: 'Mengubah FAQ bot', branch_info: 'Mengubah info cabang',
   export_chats: 'Mengunduh riwayat obrolan', wa_resync: 'Sinkron ulang pesan WhatsApp', ad_click: 'Masuk dari iklan', auto_assign: 'Dibagikan otomatis ke CS', duty: 'Mengubah status siap', assign_settings: 'Mengubah pembagian otomatis',
@@ -2524,7 +2648,7 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
       fmtDT(c.next_reminder_at), c.booking_status, c.booking_date || '', c.treatment_status,
       c.treatment_type || '', c.treatment_date || '', c.therapist || '', notes,
       c.source || '', c.ad_code || '', c.opted_out ? 'Ya' : '', CHANNELS[c.channel] || 'WhatsApp', TEMPS[c.temp] || '',
-      adLabel(c) || '', c.ad_url || '',
+      adLabel(c) || (c.campaign_guess ? `≈ ${c.campaign_guess} (perkiraan)` : ''), c.ad_url || '',
     ]);
     row.getCell(2).numFmt = '@';
     row.getCell(17).alignment = { wrapText: true, vertical: 'top' };
@@ -2614,7 +2738,7 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
   block('Per kanal', groupHead('Kanal'), groupRows(group((c) => CHANNELS[c.channel] || 'WhatsApp')));
   block('Per sumber', groupHead('Sumber'), groupRows(group((c) => c.source || 'Belum diisi')));
   block('Per kode iklan', groupHead('Kode iklan'), groupRows(group((c) => c.ad_code || 'Tanpa kode')));
-  block('Per iklan asal', groupHead('Iklan'), groupRows(group((c) => adLabel(c) || 'Bukan dari iklan')));
+  block('Per iklan asal', groupHead('Iklan'), groupRows(group((c) => adLabel(c) || (c.campaign_guess ? `≈ ${c.campaign_guess} (perkiraan)` : 'Bukan dari iklan'))));
   block('Per cabang', groupHead('Cabang'), groupRows(group((c) => c.branch_name || 'Belum diisi')));
   block('Per CS', groupHead('CS'), groupRows(group((c) => c.assigned_to || 'Belum diambil')));
   block('Per label', ['Label', 'Leads', '% dari leads'], group((c) => {
