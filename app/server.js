@@ -1,11 +1,14 @@
 // MAC Inbox — modul Customer Service / Telemarketing untuk WhatsApp Business lewat WAHA.
 import express from 'express';
+import { initSchema, runMigrations, reconcile, addColumn as addColumnTo, waKeyOf, backupDatabase, appliedMigrations } from './lib/schema.js';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
+import { createBot, makeSecretBox, BOT_DEFAULTS } from './lib/bot.js';
+import { buildChatExport, exportFilters } from './lib/export-chats.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -92,7 +95,7 @@ const TEMP_RANK = { cold: 1, warm: 2, hot: 3 };
 const HOT_RE = /\b(booking|book|reservasi|reserve|daftar|jadwal|slot|besok|lusa|jam berapa|bisa jam|mau datang|bisa datang|ke klinik|dp|transfer|bayar)\b/i;
 const WARM_RE = /\b(harga|berapa|biaya|price|pricelist|promo|diskon|paket|konsultasi|cocok|hasilnya|efek)\b/i;
 const REASONS = ['Harga', 'Jadwal tidak cocok', 'Lokasi jauh', 'Hanya tanya-tanya', 'Tidak membalas', 'Lainnya'];
-const BOOKING_STATUSES = ['Belum', 'Terjadwal', 'Datang', 'Batal'];
+const BOOKING_STATUSES = ['Belum', 'Menunggu konfirmasi CS', 'Terjadwal', 'Datang', 'Batal'];
 const TREATMENT_STATUSES = ['Belum', 'Sudah'];
 const LABEL_COLORS = ['gray', 'blue', 'green', 'yellow', 'orange', 'red', 'purple', 'teal'];
 // Indeks warna label WhatsApp Business (0–19). Pemetaan perkiraan ke warna aplikasi.
@@ -101,7 +104,7 @@ const STATUS_LABELS = [
   ['Lead Baru', 'blue'], ['Sudah Dihubungi', 'teal'], ['Menunggu Balasan', 'yellow'], ['Perlu Follow-up', 'orange'],
   ['Sudah Booking', 'green'], ['Sudah Treatment', 'purple'], ['Tidak Tertarik', 'red'], ['Selesai', 'gray'],
 ];
-const REMINDER_TYPES = { manual: 'Manual CS', customer_request: 'Permintaan pelanggan', no_reply: 'Belum membalas', post_treatment: 'Setelah treatment' };
+const REMINDER_TYPES = { manual: 'Manual CS', customer_request: 'Permintaan pelanggan', no_reply: 'Belum membalas', post_treatment: 'Setelah treatment', bot_handoff: 'Dialihkan dari bot' };
 const NO_REPLY_STEPS = [['3 jam', 3], ['6 jam', 6], ['24 jam', 24]];
 // Tahap lama (v3.2 ke bawah) yang setara, supaya reminder yang sudah dikerjakan tidak muncul lagi.
 const NO_REPLY_LEGACY = { '24 jam': '30 jam' };
@@ -109,6 +112,7 @@ const POST_TREATMENT_STEPS = [['H+1', 1], ['H+7', 7], ['H+30', 30]];
 const REMINDER_OUTCOMES = ['Berhasil dihubungi', 'Tidak ada respons', 'Minta dihubungi lagi', 'Tidak tertarik'];
 
 const DEFAULT_SETTINGS = {
+  ...BOT_DEFAULTS,
   clinic_name: 'Klinik',
   sla_minutes: '5',
   auto_assign: '0',          // pembagian chat otomatis: 1 aktif, 0 mati
@@ -128,121 +132,11 @@ const DEFAULT_SETTINGS = {
 // ======================================================================
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(DB_PATH);
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  CREATE TABLE IF NOT EXISTS contacts (
-    chat_id TEXT PRIMARY KEY,
-    name TEXT, phone TEXT,
-    source TEXT, ad_code TEXT,
-    stage INTEGER NOT NULL DEFAULT 1,
-    status TEXT NOT NULL DEFAULT 'Aktif',
-    stop_reason TEXT, follow_up TEXT, notes TEXT,
-    assigned_to TEXT, assigned_at INTEGER,
-    first_in_at INTEGER, first_reply_at INTEGER,
-    last_msg_at INTEGER, last_preview TEXT,
-    unread INTEGER NOT NULL DEFAULT 0
-  );
-  CREATE TABLE IF NOT EXISTS messages (
-    id TEXT PRIMARY KEY,
-    chat_id TEXT NOT NULL,
-    from_me INTEGER NOT NULL,
-    body TEXT, has_media INTEGER NOT NULL DEFAULT 0,
-    media_url TEXT, media_type TEXT,
-    ts INTEGER NOT NULL, sent_by TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, ts);
-  CREATE TABLE IF NOT EXISTS chat_aliases (alias TEXT PRIMARY KEY, chat_id TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS quick_replies (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS labels (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL DEFAULT 'gray');
-  CREATE TABLE IF NOT EXISTS contact_labels (chat_id TEXT NOT NULL, label_id INTEGER NOT NULL, PRIMARY KEY (chat_id, label_id));
-  CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    chat_id TEXT, type TEXT NOT NULL, user TEXT, ts INTEGER NOT NULL, value TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_events ON events(type, user, ts);
-  CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
-  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
-  CREATE TABLE IF NOT EXISTS blasts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, created_by TEXT, created_at INTEGER, text TEXT NOT NULL,
-    filters TEXT, status TEXT NOT NULL DEFAULT 'running', last_error TEXT
-  );
-  CREATE TABLE IF NOT EXISTS blast_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, blast_id INTEGER NOT NULL, chat_id TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending', attempted_at INTEGER, error TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_blast_items ON blast_items(status, attempted_at);
-  CREATE TABLE IF NOT EXISTS roles (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    perms TEXT NOT NULL DEFAULT '[]', locked INTEGER NOT NULL DEFAULT 0
-  );
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    password_hash TEXT NOT NULL, role_id INTEGER NOT NULL, branch_id INTEGER,
-    active INTEGER NOT NULL DEFAULT 1, created_at INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS branches (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE);
-  CREATE TABLE IF NOT EXISTS reminders (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    chat_id TEXT NOT NULL, type TEXT NOT NULL, step TEXT, anchor_ts INTEGER,
-    reason TEXT, due_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
-    assigned_to TEXT, created_by TEXT, created_at INTEGER,
-    done_at INTEGER, done_by TEXT, outcome TEXT, note TEXT, template_key TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_rem ON reminders(status, due_at);
-  CREATE INDEX IF NOT EXISTS idx_rem_chat ON reminders(chat_id);
-  CREATE TABLE IF NOT EXISTS devices (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL UNIQUE,
-    name TEXT, created_at INTEGER, last_seen_at INTEGER
-  );
-`);
-
-function addColumn(table, column, def) {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-  if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
-}
-addColumn('contacts', 'first_reply_by', 'TEXT');
-addColumn('contacts', 'opted_out', 'INTEGER NOT NULL DEFAULT 0');
-addColumn('contacts', 'branch_id', 'INTEGER');
-addColumn('contacts', 'last_in_at', 'INTEGER');
-addColumn('contacts', 'last_out_at', 'INTEGER');
-addColumn('contacts', 'wait_customer_since', 'INTEGER');
-addColumn('contacts', 'no_reply_stopped', 'INTEGER');
-addColumn('contacts', 'booking_status', "TEXT NOT NULL DEFAULT 'Belum'");
-addColumn('contacts', 'booking_date', 'TEXT');
-addColumn('contacts', 'booking_at', 'INTEGER');
-addColumn('contacts', 'treatment_status', "TEXT NOT NULL DEFAULT 'Belum'");
-addColumn('contacts', 'treatment_type', 'TEXT');
-addColumn('contacts', 'treatment_date', 'TEXT');
-addColumn('contacts', 'therapist', 'TEXT');
-addColumn('labels', 'wa_label_id', 'TEXT');
-addColumn('labels', 'wa_synced', 'INTEGER NOT NULL DEFAULT 0');
-addColumn('events', 'detail', 'TEXT');
-addColumn('contacts', 'channel', "TEXT NOT NULL DEFAULT 'wa'");
-addColumn('contacts', 'handle', 'TEXT');
-addColumn('contacts', 'temp', "TEXT NOT NULL DEFAULT 'cold'");
-addColumn('contacts', 'temp_manual', 'INTEGER NOT NULL DEFAULT 0');
-addColumn('contacts', 'temp_peak', 'INTEGER NOT NULL DEFAULT 1');
-addColumn('contacts', 'temp_at', 'INTEGER');
-addColumn('messages', 'ext_ref', 'TEXT');
-addColumn('messages', 'context', 'TEXT');
-addColumn('messages', 'status', 'TEXT');
-db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_channel ON contacts(channel)');
-// v3.4: asal iklan (Click-to-WhatsApp / Instagram) per kontak
-for (const col of ['ad_id', 'ad_title', 'ad_body', 'ad_url', 'ad_app', 'ad_thumb', 'ad_greeting', 'ad_campaign', 'ctwa_clid']) addColumn('contacts', col, 'TEXT');
-addColumn('contacts', 'ad_at', 'INTEGER');
-// Contoh payload mentah (terbatas) untuk diagnosa format dari WAHA.
-db.exec(`CREATE TABLE IF NOT EXISTS raw_events (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT, ts INTEGER, kind TEXT, payload TEXT)`);
-addColumn('users', 'auto_assign', 'INTEGER NOT NULL DEFAULT 1'); // ikut pembagian chat otomatis
-addColumn('users', 'on_duty', 'INTEGER NOT NULL DEFAULT 1');     // Siap terima chat / Istirahat
-addColumn('users', 'last_auto_at', 'INTEGER');
-// v3.3: tahap "1 jam" tidak dipakai lagi (rantai sekarang 3, 6, 24 jam).
-db.prepare("UPDATE reminders SET status = 'superseded', note = 'Aturan reminder diubah ke 3/6/24 jam', done_at = ? WHERE type = 'no_reply' AND status = 'pending' AND step = '1 jam'").run(Date.now());
-
-// Isi kolom waktu baru untuk data versi lama.
-db.exec(`UPDATE contacts SET
-  last_in_at = (SELECT MAX(ts) FROM messages m WHERE m.chat_id = contacts.chat_id AND m.from_me = 0),
-  last_out_at = (SELECT MAX(ts) FROM messages m WHERE m.chat_id = contacts.chat_id AND m.from_me = 1)
-  WHERE last_in_at IS NULL AND last_out_at IS NULL`);
+initSchema(db);
+// Migrasi berversi (v3.5+). Backup otomatis ke DATA_DIR/backups sebelum ada migrasi tertunda.
+const MIGRATION_RESULT = runMigrations(db, { backupDir: path.join(DATA_DIR, 'backups'), DatabaseSync });
+reconcile(db);
+const addColumn = (table, column, def) => addColumnTo(db, table, column, def);
 
 // Role bawaan
 if (db.prepare('SELECT COUNT(*) AS n FROM roles').get().n === 0) {
@@ -301,9 +195,13 @@ if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n === 0) {
   console.log('Pengguna awal dibuat. Selanjutnya kelola pengguna dari halaman Pengguna & Role.');
 }
 
-function getSettings() {
+function rawSettings() {
   const out = { ...DEFAULT_SETTINGS };
   for (const r of db.prepare('SELECT key, value FROM settings').all()) out[r.key] = r.value;
+  return out;
+}
+function getSettings() {
+  const out = rawSettings();
   return {
     clinic_name: out.clinic_name,
     sla_minutes: Number(out.sla_minutes) || 5,
@@ -315,6 +213,7 @@ function getSettings() {
     auto_assign_max: Math.max(0, Number(out.auto_assign_max) || 0),
     auto_assign_online: out.auto_assign_online === '0' ? 0 : 1,
     has_logo: fs.existsSync(path.join(DATA_DIR, 'clinic-logo')) ? 1 : 0,
+    bot_faq_on: out.bot_faq_on === '1' ? 1 : 0, bot_night_on: out.bot_night_on === '1' ? 1 : 0,
   };
 }
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, String(v));
@@ -323,8 +222,9 @@ const q = {
   getContact: db.prepare('SELECT * FROM contacts WHERE chat_id = ?'),
   insertContact: db.prepare(`INSERT INTO contacts (chat_id, name, phone, source, ad_code, first_in_at, last_msg_at, last_preview, unread, last_in_at, last_out_at, channel, handle)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-  insertMsg: db.prepare(`INSERT OR IGNORE INTO messages (id, chat_id, from_me, body, has_media, media_url, media_type, ts, sent_by, ext_ref, context)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  insertMsg: db.prepare(`INSERT OR IGNORE INTO messages (id, chat_id, from_me, body, has_media, media_url, media_type, ts, sent_by, ext_ref, context, source, wa_key, sender_device)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  byWaKey: db.prepare('SELECT id, source, sent_by FROM messages WHERE wa_key = ? AND chat_id = ? LIMIT 1'),
   recentOwnDup: db.prepare(`SELECT id FROM messages WHERE chat_id = ? AND from_me = 1 AND sent_by IS NOT NULL
                             AND body = ? AND ABS(ts - ?) < 120000 LIMIT 1`),
   messages: db.prepare('SELECT * FROM (SELECT * FROM messages WHERE chat_id = ? ORDER BY ts DESC LIMIT 300) ORDER BY ts ASC'),
@@ -434,20 +334,63 @@ async function resolveLidPhone(chatId) {
   } catch { return null; }
 }
 
-async function saveIncomingEvent(evt) {
+// ---------- Asal pesan keluar ----------
+// Pesan yang dikirim MAC Inbox (CS, bot, blast) juga kembali lewat webhook "message.any" milik
+// WhatsApp, kadang SEBELUM respons kirim diterima. Supaya tidak tercatat dua kali atau salah
+// dianggap "WhatsApp langsung", setiap kiriman didaftarkan dulu di sini (chat + isi, 2 menit).
+const expectedOwn = new Map();
+const ownKey = (chatId, body) => `${chatId}|${String(body || '').trim()}`;
+function expectOwn(chatId, body, source, user) {
+  expectedOwn.set(ownKey(chatId, body), { source, user, at: now() });
+  for (const [k, v] of expectedOwn) if (now() - v.at > 120000) expectedOwn.delete(k);
+}
+function takeExpectedOwn(chatId, body) {
+  const k = ownKey(chatId, body), v = expectedOwn.get(k);
+  if (!v || now() - v.at > 120000) return null;
+  expectedOwn.delete(k);
+  return v;
+}
+// Perangkat pengirim pesan keluar: ":0" = HP utama yang memegang nomor klinik, angka lain = perangkat
+// tertaut lain (WhatsApp Web/Desktop). Identitas orangnya tidak dikirim WhatsApp.
+function senderDevice(p) {
+  const raw = String(p._data?.Info?.Sender || p._data?.key?.participant || '');
+  const m = raw.match(/:(\d+)@/);
+  if (!m) return null;
+  return m[1] === '0' ? 'HP utama klinik' : `Perangkat tertaut lain (#${m[1]})`;
+}
+const HUMAN_SOURCES = new Set(['inbox', 'wa_direct']);
+const secretBox = makeSecretBox(APP_SECRET);
+// Dibuat di sini; fungsi yang dipakai bot (autoAssign, mobileNotify, dll.) adalah deklarasi fungsi.
+let bot = null;
+function initBot() {
+  bot = createBot({ db, getSettings: rawSettings, setSetting, sendText, expectOwn, recordOutgoing, broadcast, audit,
+    autoAssign, notifyAssigned, mobileNotify, contactLabel, now, secretBox });
+}
+
+async function saveIncomingEvent(evt, opts = {}) {
   const p = evt.payload || {};
   const fromMe = !!p.fromMe;
   let chatId = fromMe ? p.to : p.from;
   if (!isPrivateChat(chatId)) return;
   chatId = resolveAlias(chatId);
 
-  // WAHA memberi detik. Untuk pesan baru, pakai jam terima supaya urutan tidak terbalik.
+  // WAHA memberi detik. Untuk pesan pelanggan yang baru masuk, pakai jam terima supaya urutan tidak
+  // terbalik dengan balasan inbox (jam server). Pesan dari HP/histori memakai waktu kirim aslinya.
   const rawTs = toMs(p.timestamp);
-  const ts = Math.abs(now() - rawTs) < 60000 ? Math.max(rawTs, now()) : rawTs;
+  const ts = !fromMe && !opts.history && Math.abs(now() - rawTs) < 60000 ? Math.max(rawTs, now()) : rawTs;
   const body = typeof p.body === 'string' ? p.body : '';
   const hasMedia = p.hasMedia ? 1 : 0;
   const id = p.id || `${chatId}_${ts}_${crypto.randomUUID()}`;
-  if (fromMe && q.recentOwnDup.get(chatId, body, ts)) return;
+  const waKey = waKeyOf(id);
+  // Sudah tercatat dengan ID WhatsApp yang sama (webhook berulang, histori dimuat ulang, kiriman inbox).
+  if (waKey && q.byWaKey.get(waKey, chatId)) return { dup: true };
+  let source = fromMe ? null : 'customer', sentBy = null, device = null;
+  if (fromMe) {
+    const own = takeExpectedOwn(chatId, body);
+    if (own) { source = own.source; sentBy = own.user; }
+    else if (q.recentOwnDup.get(chatId, body, ts)) return { dup: true };
+    else { source = 'wa_direct'; device = senderDevice(p); }
+  }
 
   const pushName = fromMe ? null : (p._data?.notifyName || p._data?.pushName || p._data?.Info?.PushName || null);
   let contact = q.getContact.get(chatId);
@@ -494,12 +437,14 @@ async function saveIncomingEvent(evt) {
   if (isNew || ad || (!body && !hasMedia)) keepRaw(chatId, ad ? 'ad' : isNew ? 'first' : 'empty', p);
   const known = ad ? db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id) : null;
   const ctx = ad && !known ? applyAd(chatId, ad, ts) : null;
-  const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, p.media?.url || null, p.media?.mimetype || null, ts, null, null, ctx ? JSON.stringify(ctx) : null).changes > 0;
-  finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted });
+  const inserted = q.insertMsg.run(id, chatId, fromMe ? 1 : 0, body, hasMedia, p.media?.url || null, p.media?.mimetype || null, ts, sentBy, null,
+    ctx ? JSON.stringify(ctx) : null, source, waKey, device).changes > 0;
+  finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted, source, history: !!opts.history });
+  return { inserted, source };
 }
 
 // Bagian bersama semua kanal setelah pesan disimpan.
-function finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted }) {
+function finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted, source = null, history = false }) {
   if (!fromMe && inserted) {
     // Pelanggan membalas: hentikan rantai reminder "belum membalas".
     db.prepare('UPDATE contacts SET wait_customer_since = NULL, no_reply_stopped = NULL WHERE chat_id = ?').run(chatId);
@@ -511,13 +456,19 @@ function finishIngest({ chatId, fromMe, body, hasMedia, ts, id, isNew, inserted 
       audit(null, 'opt_out', chatId);
     }
   }
-  if (fromMe && inserted) afterOutgoing(chatId, ts, null);
+  if (fromMe && inserted && source !== 'bot' && source !== 'blast') {
+    afterOutgoing(chatId, ts, source === 'inbox' ? null : null, source);
+    // Balasan manusia (termasuk langsung dari aplikasi WhatsApp) menghentikan bot di percakapan ini.
+    if (HUMAN_SOURCES.has(source)) bot.humanTookOver(chatId, ts, source);
+  }
   if (!fromMe && inserted) recomputeTemp(chatId);
   const autoTo = !fromMe && inserted ? autoAssign(chatId) : null;
   const after = q.getContact.get(chatId);
-  broadcast({ type: 'chat', chatId, inbound: !fromMe, msgId: id, assignedTo: after?.assigned_to || null });
-  // Webhook yang terkirim dua kali (pesan sama) tidak membunyikan HP dua kali.
-  if (!fromMe && after && inserted) {
+  broadcast({ type: 'chat', chatId, inbound: !fromMe, msgId: id, assignedTo: after?.assigned_to || null, source });
+  if (!fromMe && inserted && !history) bot.onInbound(chatId, id, ts);
+  // Webhook yang terkirim dua kali (pesan sama) tidak membunyikan HP dua kali. Pesan dari
+  // sinkron histori tidak membunyikan HP satu per satu (diringkas setelah sinkron selesai).
+  if (!fromMe && after && inserted && !history) {
     const text = preview(body, hasMedia) || 'Pesan baru';
     const channel = after.channel || 'wa';
     if (autoTo) {
@@ -906,16 +857,24 @@ async function sendViaChannel(c, text, sentBy) {
 }
 
 // Setelah CS membalas (dari aplikasi atau HP).
-function afterOutgoing(chatId, ts, by) {
+// Hanya untuk balasan MANUSIA (CS inbox / WhatsApp langsung). Balasan bot tidak mengubah SLA manusia.
+function afterOutgoing(chatId, ts, by, source = 'inbox') {
+  if (source === 'bot' || source === 'blast') return;
   db.prepare(`UPDATE contacts SET first_reply_at = ?, first_reply_by = COALESCE(?, assigned_to), stage = MAX(stage, 2)
               WHERE chat_id = ? AND first_reply_at IS NULL AND first_in_at IS NOT NULL`).run(ts, by, chatId);
+  db.prepare('UPDATE contacts SET human_first_reply_at = ? WHERE chat_id = ? AND human_first_reply_at IS NULL AND first_in_at IS NOT NULL').run(ts, chatId);
   db.prepare(`UPDATE contacts SET last_out_at = MAX(COALESCE(last_out_at, 0), ?),
               wait_customer_since = COALESCE(wait_customer_since, ?) WHERE chat_id = ?`).run(ts, ts, chatId);
 }
-function recordOutgoing(id, chatId, text, sentBy, ts = now()) {
-  db.prepare(`INSERT INTO messages (id, chat_id, from_me, body, has_media, ts, sent_by) VALUES (?, ?, 1, ?, 0, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET sent_by = excluded.sent_by`).run(id, chatId, text, ts, sentBy);
-  db.prepare('UPDATE contacts SET last_msg_at = ?, last_preview = ? WHERE chat_id = ?').run(ts, preview(text, 0), chatId);
+function recordOutgoing(id, chatId, text, sentBy, ts = now(), source = 'inbox') {
+  takeExpectedOwn(chatId, text);
+  const waKey = channelOf(chatId) === 'wa' ? waKeyOf(id) : null;
+  // Webhook bisa datang lebih dulu dengan ID berformat lain: cocokkan lewat ID kunci WhatsApp.
+  const prior = waKey ? q.byWaKey.get(waKey, chatId) : null;
+  if (prior) db.prepare('UPDATE messages SET sent_by = ?, source = ?, sender_device = NULL WHERE id = ?').run(sentBy, source, prior.id);
+  else db.prepare(`INSERT INTO messages (id, chat_id, from_me, body, has_media, ts, sent_by, source, wa_key) VALUES (?, ?, 1, ?, 0, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET sent_by = excluded.sent_by, source = excluded.source`).run(id, chatId, text, ts, sentBy, source, waKey);
+  db.prepare('UPDATE contacts SET last_msg_at = MAX(COALESCE(last_msg_at, 0), ?), last_preview = ? WHERE chat_id = ?').run(ts, preview(text, 0), chatId);
 }
 
 // ======================================================================
@@ -1410,6 +1369,7 @@ app.post('/api/chats/:id/claim', need('reply'), (req, res) => {
   } else {
     audit(req.user, 'claim', c.chat_id);
     db.prepare("UPDATE reminders SET assigned_to = ? WHERE chat_id = ? AND status = 'pending' AND assigned_to IS NULL").run(req.user, c.chat_id);
+    bot.humanTookOver(c.chat_id, now(), 'claim');
   }
   broadcast({ type: 'chat', chatId: c.chat_id });
   res.json({ ok: true });
@@ -1439,6 +1399,7 @@ app.post('/api/chats/:id/transfer', (req, res) => {
   db.prepare('UPDATE contacts SET assigned_to = ?, assigned_at = ? WHERE chat_id = ?').run(to, now(), c.chat_id);
   db.prepare("UPDATE reminders SET assigned_to = ? WHERE chat_id = ? AND status = 'pending'").run(to, c.chat_id);
   audit(req.user, 'transfer', c.chat_id, to, { from: c.assigned_to });
+  bot.humanTookOver(c.chat_id, now(), 'transfer');
   broadcast({ type: 'chat', chatId: c.chat_id });
   broadcast({ type: 'reminder' });
   if (to !== req.user) mobileNotify(to, { type: 'transfer', chatId: c.chat_id, name: contactLabel(c), text: `Dialihkan oleh ${req.user}`, ts: now() });
@@ -1481,6 +1442,8 @@ app.patch('/api/chats/:id', (req, res) => {
   if (n.treatment_status === 'Sudah') n.stage = 5;
   if (['Terjadwal', 'Datang'].includes(n.booking_status) && !c.booking_at) n.booking_at = now();
   else n.booking_at = c.booking_at;
+  // Booking baru dianggap terkonfirmasi saat CS mengunci jadwal (status Terjadwal/Datang).
+  const confirmNow = ['Terjadwal', 'Datang'].includes(n.booking_status) && !['Terjadwal', 'Datang'].includes(c.booking_status);
 
   db.prepare(`UPDATE contacts SET name=?, source=?, ad_code=?, stage=?, status=?, stop_reason=?, follow_up=?, notes=?, opted_out=?,
               branch_id=?, booking_status=?, booking_date=?, booking_at=?, treatment_status=?, treatment_type=?, treatment_date=?, therapist=?
@@ -1488,6 +1451,13 @@ app.patch('/api/chats/:id', (req, res) => {
     .run(n.name, n.source, n.ad_code, n.stage, n.status, n.stop_reason, n.follow_up, n.notes, n.opted_out,
       n.branch_id, n.booking_status, n.booking_date, n.booking_at, n.treatment_status, n.treatment_type, n.treatment_date, n.therapist, c.chat_id);
 
+  if (confirmNow) {
+    db.prepare('UPDATE contacts SET booking_confirmed_at = COALESCE(booking_confirmed_at, ?) WHERE chat_id = ?').run(now(), c.chat_id);
+    if (c.booking_request) {
+      try { const br = JSON.parse(c.booking_request); br.status = 'confirmed'; br.confirmed_by = req.user; db.prepare('UPDATE contacts SET booking_request = ? WHERE chat_id = ?').run(JSON.stringify(br), c.chat_id); } catch {}
+    }
+    audit(req.user, 'booking_confirmed', c.chat_id, n.booking_date || null);
+  }
   const changed = {};
   for (const k of [...EDITABLE, 'stage']) if (String(c[k] ?? '') !== String(n[k] ?? '')) changed[k] = [c[k], n[k]];
   if (changed.status) audit(req.user, 'ticket_status', c.chat_id, n.status, { from: c.status });
@@ -1530,13 +1500,15 @@ app.post('/api/chats/:id/send', need('reply'), async (req, res) => {
   if (text.length > 4000) return res.status(400).json({ error: 'Pesan terlalu panjang' });
   const ch = c.channel || channelOf(c.chat_id);
   try {
+    expectOwn(c.chat_id, text, 'inbox', req.user);
     const sent = await sendViaChannel(c, text, req.user);
     const ts = now();
     if (!sent.pending) {
-      recordOutgoing(sent.id, c.chat_id, text, req.user, ts);
+      recordOutgoing(sent.id, c.chat_id, text, req.user, ts, 'inbox');
       if (sent.extRef) db.prepare('UPDATE messages SET ext_ref = ? WHERE id = ?').run(sent.extRef, sent.id);
     }
-    afterOutgoing(c.chat_id, ts, req.user);
+    afterOutgoing(c.chat_id, ts, req.user, 'inbox');
+    bot.humanTookOver(c.chat_id, ts, 'inbox');
     audit(req.user, 'reply', c.chat_id, `${text.length} karakter`, { channel: ch, ...(req.body?.reminderId ? { reminder: Number(req.body.reminderId) } : {}) });
     broadcast({ type: 'chat', chatId: c.chat_id });
     res.json({ ok: true, pending: !!sent.pending });
@@ -1668,6 +1640,189 @@ app.get('/api/chats/:id/raw', need('manage_settings'), (req, res) => {
   const rows = db.prepare(`SELECT ts, kind, payload FROM raw_events WHERE chat_id IN (${ids.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 10`).all(...ids);
   res.setHeader('Content-Disposition', `attachment; filename="diagnosa-${(c.phone || c.chat_id).replace(/\W/g, '')}.json"`);
   res.json(rows.map((r) => ({ at: new Date(r.ts).toISOString(), kind: r.kind, payload: JSON.parse(r.payload) })));
+});
+
+// ---------- Unduh Riwayat Obrolan ----------
+app.get('/api/export/chats.xlsx', need('download_reports'), async (req, res) => {
+  let f;
+  try { f = exportFilters(req.query, req.u); } catch (e) { return res.status(400).json({ error: e.message }); }
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="riwayat-obrolan-${f.from}_${f.to}.xlsx"`);
+  try {
+    const r = await buildChatExport({ db, filters: f, user: req.u, stream: res, clinicName: getSettings().clinic_name });
+    audit(req.user, 'export_chats', null, `${r.messages} pesan, ${r.conversations} percakapan`,
+      { from: f.from, to: f.to, branch: f.branch, cs: f.cs, channel: f.channel, ad: f.ad, unmask: f.unmask });
+  } catch (e) {
+    console.error('Ekspor riwayat:', e.message);
+    if (!res.headersSent) res.status(500).json({ error: 'Gagal membuat file' }); else res.end();
+  }
+});
+
+// ---------- Sinkron ulang pesan dari histori WAHA ----------
+// GOWS menyediakan GET /api/{session}/chats/all/messages dengan filter waktu. Yang bisa dipulihkan
+// hanyalah pesan yang ada di penyimpanan sesi WAHA saat ini (sejak nomor ditautkan / histori yang
+// dikirim WhatsApp ke perangkat tertaut). Setelah scan QR ulang, histori sebelum penautan bisa tidak ada.
+const RESYNC_MAX_HOURS = Number(process.env.RESYNC_MAX_HOURS || 168);
+let resyncRunning = false;
+async function waResync(hours, by = null) {
+  if (resyncRunning) return { running: true };
+  resyncRunning = true;
+  const h = Math.min(RESYNC_MAX_HOURS, Math.max(1, Number(hours) || 24));
+  const since = Math.floor((now() - h * 3600000) / 1000);
+  const out = { hours: h, fetched: 0, inserted: 0, duplicates: 0, skipped: 0, oldest: null, newest: null, supported: true, error: null };
+  try {
+    const LIMIT = 200;
+    for (let offset = 0; offset < 5000; offset += LIMIT) {
+      const r = await waha('GET', `/api/${WAHA_SESSION}/chats/all/messages?limit=${LIMIT}&offset=${offset}&downloadMedia=false&filter.timestamp.gte=${since}`);
+      if (r.status === 404 || r.status === 501) { out.supported = false; break; }
+      if (!r.ok) throw new Error(`WAHA ${r.status}`);
+      const list = await r.json();
+      if (!Array.isArray(list) || !list.length) break;
+      for (const m of list) {
+        out.fetched++;
+        const t = toMs(m.timestamp);
+        out.oldest = out.oldest ? Math.min(out.oldest, t) : t;
+        out.newest = out.newest ? Math.max(out.newest, t) : t;
+        const chat = m.fromMe ? m.to : m.from;
+        if (!isPrivateChat(chat)) { out.skipped++; continue; }
+        const res2 = await saveIncomingEvent({ payload: m }, { history: true });
+        if (res2?.inserted) out.inserted++; else if (res2?.dup) out.duplicates++; else out.skipped++;
+      }
+      if (list.length < LIMIT) break;
+    }
+  } catch (e) { out.error = e.message; }
+  finally { resyncRunning = false; }
+  audit(by, 'wa_resync', null, `${out.inserted} pesan baru dari ${out.fetched}`, out);
+  if (out.inserted) { broadcast({ type: 'resync', inserted: out.inserted }); mobileNotify('agents', { type: 'lead', chatId: '', channel: 'wa', name: 'Pesan terlewat dipulihkan', text: `${out.inserted} pesan dimuat dari WhatsApp`, ts: now() }); }
+  return out;
+}
+app.post('/api/wa/resync', need('manage_settings'), async (req, res) => res.json(await waResync(req.body?.hours, req.user)));
+
+// ---------- Bot & asisten malam ----------
+const BOT_KEYS = ['bot_faq_on', 'bot_night_on', 'bot_hours', 'bot_ai_provider', 'bot_ai_model_openai', 'bot_ai_model_anthropic', 'bot_debounce_sec', 'bot_max_msgs', 'bot_pricelist_text', 'bot_pricelist_url'];
+function botView() {
+  const s = rawSettings();
+  const keyInfo = (p) => {
+    const env = p === 'openai' ? process.env.OPENAI_API_KEY : process.env.ANTHROPIC_API_KEY;
+    if (env) return { set: true, fromEnv: true, last4: env.slice(-4) };
+    const l4 = secretBox.last4(s[`bot_ai_key_${p}`]);
+    return { set: !!l4, fromEnv: false, last4: l4 };
+  };
+  const nx = bot.nextOpen();
+  return {
+    settings: Object.fromEntries(BOT_KEYS.map((k) => [k, s[k]])),
+    keys: { openai: keyInfo('openai'), anthropic: keyInfo('anthropic') },
+    now: { mode: bot.modeAt(), open: bot.isOpen(), nextOpen: nx.text },
+    aiReady: !!bot.aiConfig(),
+    catalog: db.prepare('SELECT * FROM bot_catalog ORDER BY active DESC, kind DESC, name').all(),
+    faq: db.prepare('SELECT * FROM bot_faq ORDER BY id').all(),
+    branches: db.prepare('SELECT id, name, address, maps_url, hours_note FROM branches ORDER BY name').all(),
+    stats: db.prepare(`SELECT status, COUNT(*) AS n FROM bot_jobs WHERE created_at > ? GROUP BY status`).all(now() - 7 * 86400000),
+    handoffs7d: db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'bot_handoff' AND ts > ?").get(now() - 7 * 86400000).n,
+  };
+}
+app.get('/api/bot', need('manage_settings'), (req, res) => res.json(botView()));
+app.put('/api/bot', need('manage_settings'), (req, res) => {
+  const b = req.body || {}, changed = [];
+  const set = (k, v) => { setSetting(k, v); changed.push(k); };
+  if (b.bot_faq_on !== undefined) set('bot_faq_on', b.bot_faq_on ? '1' : '0');
+  if (b.bot_night_on !== undefined) set('bot_night_on', b.bot_night_on ? '1' : '0');
+  if (b.bot_hours !== undefined) {
+    const h = {};
+    for (let d = 0; d < 7; d++) {
+      const v = String(b.bot_hours?.[d] ?? '').trim().replace(/\./g, ':');
+      if (v && !/^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$/.test(v)) return res.status(400).json({ error: `Format jam hari ke-${d} salah. Contoh 09:00-21:00, kosong = tutup` });
+      h[d] = v;
+    }
+    set('bot_hours', JSON.stringify(h));
+  }
+  if (b.bot_ai_provider !== undefined) set('bot_ai_provider', ['openai', 'anthropic'].includes(b.bot_ai_provider) ? b.bot_ai_provider : 'none');
+  for (const k of ['bot_ai_model_openai', 'bot_ai_model_anthropic']) if (b[k] !== undefined) set(k, String(b[k]).trim().slice(0, 80) || BOT_DEFAULTS[k]);
+  if (b.bot_debounce_sec !== undefined) set('bot_debounce_sec', Math.min(60, Math.max(2, Number(b.bot_debounce_sec) || 6)));
+  if (b.bot_max_msgs !== undefined) set('bot_max_msgs', Math.min(50, Math.max(2, Number(b.bot_max_msgs) || 12)));
+  if (b.bot_pricelist_text !== undefined) set('bot_pricelist_text', String(b.bot_pricelist_text).slice(0, 3000));
+  if (b.bot_pricelist_url !== undefined) {
+    const u = String(b.bot_pricelist_url).trim();
+    if (u && !/^https:\/\//.test(u)) return res.status(400).json({ error: 'Link pricelist harus https://' });
+    set('bot_pricelist_url', u);
+  }
+  // API key: hanya ditulis, tidak pernah dikirim balik ke browser.
+  for (const p of ['openai', 'anthropic']) {
+    const v = b[`key_${p}`];
+    if (v === undefined) continue;
+    if (v === '') { set(`bot_ai_key_${p}`, ''); continue; }
+    if (String(v).length < 20) return res.status(400).json({ error: 'API key terlalu pendek' });
+    set(`bot_ai_key_${p}`, secretBox.seal(String(v).trim()));
+  }
+  audit(req.user, 'bot_settings', null, changed.map((k) => k.replace(/^bot_/, '')).join(', '));
+  broadcast({ type: 'bot' });
+  res.json(botView());
+});
+app.post('/api/bot/test-ai', need('manage_settings'), async (req, res) => {
+  try { res.json({ ok: true, ...(await bot.testAI()) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/bot/preview', need('manage_settings'), (req, res) => res.json(bot.preview(req.body?.text, req.body?.adId)));
+const intOrNull = (v) => (v === '' || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Math.round(Number(v)));
+function catalogRow(b) {
+  const name = String(b.name || '').trim().slice(0, 120);
+  if (!name) throw new Error('Nama layanan/promo wajib diisi');
+  return [b.kind === 'promo' ? 'promo' : 'service', name, intOrNull(b.price), String(b.price_note || '').slice(0, 120) || null,
+    String(b.package || '').slice(0, 600) || null, intOrNull(b.branch_id), String(b.terms || '').slice(0, 600) || null,
+    String(b.ad_ids || '').replace(/[^\d,\s]/g, '').slice(0, 400) || null, String(b.keywords || '').slice(0, 300) || null, b.active === false || b.active === 0 ? 0 : 1, now()];
+}
+app.post('/api/bot/catalog', need('manage_settings'), (req, res) => {
+  try {
+    const r = db.prepare('INSERT INTO bot_catalog (kind, name, price, price_note, package, branch_id, terms, ad_ids, keywords, active, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...catalogRow(req.body || {}));
+    audit(req.user, 'bot_catalog', null, `Tambah: ${req.body.name}`);
+    res.json({ ok: true, id: Number(r.lastInsertRowid) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.put('/api/bot/catalog/:id', need('manage_settings'), (req, res) => {
+  try {
+    const r = db.prepare('UPDATE bot_catalog SET kind=?, name=?, price=?, price_note=?, package=?, branch_id=?, terms=?, ad_ids=?, keywords=?, active=?, updated_at=? WHERE id = ?').run(...catalogRow(req.body || {}), Number(req.params.id));
+    if (!r.changes) return res.status(404).json({ error: 'Tidak ditemukan' });
+    audit(req.user, 'bot_catalog', null, `Ubah: ${req.body.name}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/bot/catalog/:id', need('manage_settings'), (req, res) => {
+  const r = db.prepare('SELECT name FROM bot_catalog WHERE id = ?').get(Number(req.params.id));
+  db.prepare('DELETE FROM bot_catalog WHERE id = ?').run(Number(req.params.id));
+  if (r) audit(req.user, 'bot_catalog', null, `Hapus: ${r.name}`);
+  res.json({ ok: true });
+});
+app.post('/api/bot/faq', need('manage_settings'), (req, res) => {
+  const qn = String(req.body?.question || '').trim().slice(0, 200), an = String(req.body?.answer || '').trim().slice(0, 1500);
+  if (!qn || !an) return res.status(400).json({ error: 'Pertanyaan dan jawaban wajib diisi' });
+  const r = db.prepare('INSERT INTO bot_faq (question, keywords, answer, active, updated_at) VALUES (?, ?, ?, 1, ?)').run(qn, String(req.body?.keywords || '').slice(0, 300) || null, an, now());
+  audit(req.user, 'bot_faq', null, `Tambah: ${qn}`);
+  res.json({ ok: true, id: Number(r.lastInsertRowid) });
+});
+app.put('/api/bot/faq/:id', need('manage_settings'), (req, res) => {
+  const qn = String(req.body?.question || '').trim().slice(0, 200), an = String(req.body?.answer || '').trim().slice(0, 1500);
+  if (!qn || !an) return res.status(400).json({ error: 'Pertanyaan dan jawaban wajib diisi' });
+  db.prepare('UPDATE bot_faq SET question = ?, keywords = ?, answer = ?, active = ?, updated_at = ? WHERE id = ?').run(qn, String(req.body?.keywords || '').slice(0, 300) || null, an, req.body?.active === false ? 0 : 1, now(), Number(req.params.id));
+  audit(req.user, 'bot_faq', null, `Ubah: ${qn}`);
+  res.json({ ok: true });
+});
+app.delete('/api/bot/faq/:id', need('manage_settings'), (req, res) => {
+  db.prepare('DELETE FROM bot_faq WHERE id = ?').run(Number(req.params.id));
+  audit(req.user, 'bot_faq', null, `Hapus #${req.params.id}`);
+  res.json({ ok: true });
+});
+app.put('/api/branches/:id/info', need('manage_settings'), (req, res) => {
+  const maps = String(req.body?.maps_url || '').trim();
+  if (maps && !/^https:\/\//.test(maps)) return res.status(400).json({ error: 'Link Maps harus https://' });
+  const r = db.prepare('UPDATE branches SET address = ?, maps_url = ?, hours_note = ? WHERE id = ?')
+    .run(String(req.body?.address || '').trim().slice(0, 300) || null, maps || null, String(req.body?.hours_note || '').trim().slice(0, 120) || null, Number(req.params.id));
+  if (!r.changes) return res.status(404).json({ error: 'Cabang tidak ditemukan' });
+  audit(req.user, 'branch_info', null, `#${req.params.id}`);
+  res.json({ ok: true });
+});
+// Antrean pengalihan dari bot yang belum ditangani (untuk banner CS).
+app.get('/api/bot/handoffs', need('view_chats'), (req, res) => {
+  res.json(db.prepare(`SELECT chat_id, name, phone, handoff_at, handoff_reason, assigned_to FROM contacts
+                       WHERE bot_state = 'handoff' AND status = 'Aktif' ORDER BY handoff_at DESC LIMIT 50`).all());
 });
 
 // ---------- Pembagian chat otomatis ----------
@@ -2035,7 +2190,10 @@ const AUDIT_TYPES = {
   reminder_reschedule: 'Menjadwalkan ulang reminder', reminder_cancel: 'Membatalkan reminder', export: 'Mengunduh laporan',
   user_create: 'Menambah pengguna', user_update: 'Mengubah pengguna', user_delete: 'Menghapus pengguna',
   device_register: 'Mendaftarkan HP Android', device_logout: 'Keluar dari HP Android',
-  call: 'Menelepon pelanggan', ad_click: 'Masuk dari iklan', auto_assign: 'Dibagikan otomatis ke CS', duty: 'Mengubah status siap', assign_settings: 'Mengubah pembagian otomatis',
+  call: 'Menelepon pelanggan', bot_handoff: 'Bot mengalihkan ke CS', bot_stop: 'Bot berhenti (staf mengambil alih)', bot_booking_request: 'Bot mencatat permintaan booking',
+  booking_confirmed: 'Booking terkonfirmasi', ad_mismatch: 'Harga iklan tidak cocok dengan katalog', bot_ai_error: 'AI bot gagal', bot_ai_rejected: 'Jawaban AI ditolak validasi',
+  bot_settings: 'Mengubah pengaturan bot', bot_catalog: 'Mengubah katalog bot', bot_faq: 'Mengubah FAQ bot', branch_info: 'Mengubah info cabang',
+  export_chats: 'Mengunduh riwayat obrolan', wa_resync: 'Sinkron ulang pesan WhatsApp', ad_click: 'Masuk dari iklan', auto_assign: 'Dibagikan otomatis ke CS', duty: 'Mengubah status siap', assign_settings: 'Mengubah pembagian otomatis',
   wa_logout: 'Memutus WhatsApp', wa_dropped: 'WhatsApp terputus sendiri', wa_connect: 'Menyambungkan WhatsApp',
   role_create: 'Menambah role', role_update: 'Mengubah role', role_delete: 'Menghapus role',
   label_create: 'Menambah label', label_update: 'Mengubah label master', label_delete: 'Menghapus label', label_sync: 'Sinkron label WA',
@@ -2144,8 +2302,9 @@ async function blastTick() {
     const text = renderTemplate(item.text, c) + BLAST_FOOTER;
     db.prepare('UPDATE blast_items SET attempted_at = ? WHERE id = ?').run(t, item.id);
     try {
+      expectOwn(c.chat_id, text, 'blast', 'Blast');
       const id = await sendText(c.chat_id, text);
-      recordOutgoing(id, c.chat_id, text, 'Blast', t);
+      recordOutgoing(id, c.chat_id, text, 'Blast', t, 'blast');
       db.prepare("UPDATE blast_items SET status = 'sent' WHERE id = ?").run(item.id);
       blastState.failStreak = 0;
       broadcast({ type: 'chat', chatId: c.chat_id });
@@ -2183,6 +2342,12 @@ function onWaStatus(status, me) {
   let note = null;
   if (prev === 'WORKING' && WA_DOWN.has(status)) note = manual ? 'Diputus lewat MAC Inbox' : 'Terputus sendiri (mis. perangkat dikeluarkan dari HP, atau WhatsApp memutus perangkat tertaut)';
   if (status === 'WORKING' && me?.id) note = `Terhubung +${String(me.id).split('@')[0]}`;
+  // Tersambung lagi setelah putus: muat pesan yang terlewat selama terputus (terbatas).
+  if (status === 'WORKING' && prev && WA_DOWN.has(prev)) {
+    const downAt = db.prepare('SELECT ts FROM wa_events ORDER BY id DESC LIMIT 1').get()?.ts;
+    const hrs = downAt ? Math.ceil((now() - downAt) / 3600000) + 1 : 24;
+    setTimeout(() => waResync(Math.min(hrs, 72)).catch(() => {}), 5000);
+  }
   db.prepare('INSERT INTO wa_events (ts, status, prev, note) VALUES (?, ?, ?, ?)').run(now(), status, prev, note);
   db.prepare('DELETE FROM wa_events WHERE id <= (SELECT MAX(id) - 200 FROM wa_events)').run();
   if (prev === 'WORKING' && WA_DOWN.has(status) && !manual) {
@@ -2473,6 +2638,8 @@ app.get('/api/export.xlsx', need('download_reports'), async (req, res) => {
 // ======================================================================
 setInterval(blastTick, Number(process.env.BLAST_TICK_MS || 20000));
 setInterval(() => { try { noReplyJob(); coolingJob(); autoAssignJob(); } catch (e) { console.error('Reminder job:', e); } }, JOB_TICK_MS);
+initBot();
+setInterval(() => { bot.tick().catch((e) => console.error('Bot:', e.message)); }, Number(process.env.BOT_TICK_MS || 1000));
 setTimeout(() => { refreshTokens().then(thFetchMe).catch(() => {}); }, 5000);
 setInterval(() => { refreshTokens().catch(() => {}); }, 12 * 3600000);
 setTimeout(() => { try { noReplyJob(); } catch (e) { console.error(e); } }, 3000);

@@ -111,6 +111,24 @@
   .msg.me { align-self: flex-end; background: var(--mine); }
   .msg.blast { background: var(--blast); }
   .msg .meta { font-size: 11px; color: var(--muted); text-align: right; margin-top: 2px; }
+  .msg.bot { background: #efeafe; }
+  .msg.direct { box-shadow: inset 0 0 0 1.5px #9cc9a8; }
+  .src { font-weight: 600; }
+  #composer { position: relative; }
+  #emojiBtn { font-size: 18px; padding: 4px 9px; }
+  #emojiPop { position: absolute; bottom: calc(100% + 6px); right: 8px; width: 330px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.15); padding: 8px; z-index: 20; }
+  #emojiPop .cats { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 6px; overflow-x: auto; }
+  #emojiPop .cats button { border: 0; background: none; font-size: 18px; padding: 4px 6px; border-radius: 8px; }
+  #emojiPop .cats button.active { background: var(--accent-soft); }
+  #emojiPop .grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; max-height: 190px; overflow-y: auto; }
+  #emojiPop .grid button { border: 0; background: none; font-size: 22px; padding: 4px 0; border-radius: 8px; line-height: 1.2; }
+  #emojiPop .grid button:hover { background: var(--accent-soft); }
+  .botbox { border: 1px solid #d9cff7; background: #f6f2ff; border-radius: 10px; padding: 8px 12px; margin: 8px 12px 0; font-size: 13px; white-space: pre-wrap; }
+  .botbox.warn { border-color: #f1c48c; background: #fff6e8; }
+  .badge.bot { background: #efeafe; color: #4c3a9a; } .badge.handoff { background: #fde2e2; color: #a11; } .badge.bookreq { background: #e6f4ea; color: #166534; }
+  .hours-grid { display: grid; grid-template-columns: 90px 1fr; gap: 6px 10px; align-items: center; max-width: 360px; }
+  .cat-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; border: 1px dashed var(--line); border-radius: 10px; padding: 10px; }
+  .cat-form textarea { min-height: 54px; }
   .msg img { max-width: 240px; border-radius: 6px; display: block; }
   .day { align-self: center; font-size: 12px; background: #fff; color: var(--muted); padding: 2px 10px; border-radius: 8px; margin: 6px 0; }
   #composer { background: var(--panel); padding: 8px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 8px; }
@@ -297,7 +315,8 @@
     #composer { grid-template-columns: 1fr auto; padding: 8px; gap: 8px; align-items: end; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
     #composer textarea { height: 46px; min-height: 46px; max-height: 140px; border-radius: 22px; padding: 11px 14px; }
     #composer .side2 { display: block; }
-    #composer .side2 select, #composer .side2 button:not(#sendBtn) { display: none; }
+    #composer .side2 select, #composer .side2 button:not(#sendBtn):not(#emojiBtn) { display: none; }
+    #composer .side2 { display: flex; gap: 6px; align-items: center; }
     #sendBtn { width: 46px; height: 46px; border-radius: 50%; padding: 0; font-size: 0; }
     #sendBtn::after { content: '➤'; font-size: 19px; }
     #quickChips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 8px 0; background: var(--panel); border-top: 1px solid var(--line); scrollbar-width: none; }
@@ -428,6 +447,7 @@
           <a class="iconbtn call m-only hidden" id="callBtn" href="#" title="Telepon pelanggan">📞</a>
           <button id="detailBtn" title="Detail pelanggan"><span class="d-only">Detail</span><span class="m-only">ⓘ</span></button>
         </div>
+        <div id="botBox" class="hidden"></div>
         <div id="msgs" class="hidden"></div>
         <div class="notice hidden" id="lockNotice"></div>
         <div id="mClaim"><button class="primary" id="mClaimBtn" type="button">Ambil tiket &amp; mulai balas</button></div>
@@ -437,8 +457,10 @@
           <textarea id="text" placeholder="Tulis balasan… (Enter kirim, Shift+Enter baris baru)"></textarea>
           <div class="side2">
             <select id="quickSel"><option value="">Balasan cepat…</option></select>
+            <button type="button" id="emojiBtn" title="Sisipkan emoji" aria-label="Sisipkan emoji">😊</button>
             <button class="primary" type="submit" id="sendBtn">Kirim</button>
           </div>
+          <div id="emojiPop" class="hidden" role="dialog" aria-label="Pilih emoji"><div class="cats" id="emojiCats"></div><div class="grid" id="emojiGrid"></div></div>
         </form>
       </section>
 
@@ -464,6 +486,7 @@
             <label>Alasan berhenti <select id="fReason"></select></label>
           </div>
           <div class="section-title">Booking</div>
+          <div class="adbox hidden" id="fBotInfo"></div>
           <div class="grid2">
             <label>Status booking <select id="fBookStatus"></select></label>
             <label>Tanggal booking <input id="fBookDate" type="date"></label>
@@ -531,6 +554,7 @@
           <label>Cabang <select id="dBranch"></select></label>
           <button class="primary" id="dApply">Tampilkan</button>
           <button class="gold hidden" id="dExport" data-perm="download_reports">⬇ Download Excel</button>
+          <button class="hidden" id="dChatExport" data-perm="download_reports">⬇ Unduh Riwayat Obrolan</button>
         </div>
         <div class="kpis" id="kpis"></div>
         <div class="card"><h3>Performa per CS</h3><div class="stat" id="targetsInfo"></div><div class="tablewrap"><table class="grid" id="csTable"></table></div></div>
@@ -626,6 +650,44 @@
           </div>
           <div class="stat">Warna timer: sampai batas SLA normal, lewat SLA kuning (peringatan), lewat 15 menit oranye (prioritas), lewat 30 menit merah (kritis).</div>
         </div>
+        <div class="card" id="botCard">
+          <div class="row"><h2>Bot &amp; asisten malam</h2><span class="spacer"></span><span class="stat" id="botNow"></span></div>
+          <div class="stat">Bot menjawab dari <b>katalog resmi</b> di bawah (promo, layanan, harga, cabang, FAQ). Harga, status booking, dan pengalihan ke CS selalu diputuskan aplikasi. Bot berhenti begitu CS membalas (dari inbox atau langsung dari WhatsApp) atau mengambil tiket. Pertanyaan medis, keluhan, minta admin, atau minta harga khusus langsung dialihkan ke CS.</div>
+          <div class="toolbar">
+            <label class="switch"><input type="checkbox" id="bFaq"><span class="tr"></span>FAQ di jam operasional</label>
+            <label class="switch"><input type="checkbox" id="bNight"><span class="tr"></span>Asisten malam (di luar jam operasional)</label>
+          </div>
+          <div class="twocol">
+            <div><h3>Jam operasional (WIB)</h3><div class="hours-grid" id="bHours"></div><div class="stat">Format 09:00-21:00. Kosong = tutup.</div></div>
+            <div><h3>AI untuk asisten malam</h3>
+              <label>Provider <select id="bProvider"><option value="none">Tanpa AI (hanya katalog &amp; FAQ)</option><option value="openai">OpenAI (GPT)</option><option value="anthropic">Anthropic (Claude)</option></select></label>
+              <div class="grid2">
+                <label>Model OpenAI <input id="bModelO"></label><label>API key OpenAI <input id="bKeyO" type="password" autocomplete="off"></label>
+                <label>Model Anthropic <input id="bModelA"></label><label>API key Anthropic <input id="bKeyA" type="password" autocomplete="off"></label>
+              </div>
+              <div class="stat" id="bKeyInfo"></div>
+              <div class="row"><button id="bTestAi">Tes koneksi AI</button><span class="stat" id="bTestRes"></span></div>
+              <div class="stat">Yang dikirim ke AI hanya katalog publik dan maks. 6 pesan terakhir tanpa nama, nomor, email, atau catatan. Kalau AI gagal atau belum diatur, bot memakai jawaban katalog/FAQ atau mengantre ke CS.</div>
+            </div>
+          </div>
+          <div class="grid2">
+            <label>Jeda gabung pesan beruntun (detik) <input id="bDebounce" type="number" min="2" max="60"></label>
+            <label>Maks. pesan bot per percakapan <input id="bMax" type="number" min="2" max="50"></label>
+            <label>Teks pricelist resmi <textarea id="bPriceText" placeholder="Mis. daftar harga ringkas yang boleh dikirim bot"></textarea></label>
+            <label>Link pricelist resmi (https) <input id="bPriceUrl" placeholder="https://…"></label>
+          </div>
+          <div class="row"><button class="primary" id="bSave">Simpan pengaturan bot</button><span class="stat" id="bStats"></span></div>
+          <h3>Info cabang untuk bot</h3><div class="tablewrap"><table class="grid" id="bBranches"></table></div>
+          <h3>Katalog resmi (promo &amp; layanan)</h3>
+          <div class="stat">Isi <b>ID iklan</b> (dari Meta Ads, pisahkan koma) supaya lead dari iklan langsung dijawab sesuai promo. Kalau harga di teks iklan / salam otomatis berbeda dengan katalog, chat ditandai "Cek harga iklan" dan diteruskan ke CS.</div>
+          <div class="tablewrap"><table class="grid" id="bCatalog"></table></div>
+          <div class="cat-form" id="bCatForm"></div>
+          <h3>FAQ</h3><div class="tablewrap"><table class="grid" id="bFaqTable"></table></div>
+          <div class="cat-form" id="bFaqForm"></div>
+          <h3>Coba bot</h3>
+          <div class="row"><input id="bTryText" placeholder="Tulis pesan pelanggan, mis. &quot;alamatnya di mana?&quot;" style="flex:1"><input id="bTryAd" placeholder="ID iklan (opsional)" style="width:180px"><button id="bTry">Coba</button></div>
+          <div class="botbox hidden" id="bTryRes"></div>
+        </div>
         <div class="card" id="assignCard">
           <div class="row"><h2>Pembagian chat otomatis</h2><span class="spacer"></span>
             <label class="switch"><input type="checkbox" id="asOn"><span class="tr"></span><span id="asOnText">Mati</span></label></div>
@@ -667,6 +729,8 @@
             <button class="primary" id="sWaConnect">Sambungkan / tampilkan QR</button>
             <button class="danger" id="sWaLogout">Putuskan nomor ini</button>
             <button id="sWaRestart">Muat ulang koneksi</button>
+            <select id="sWaResyncH" title="Periode"><option value="6">6 jam</option><option value="24" selected>24 jam</option><option value="72">3 hari</option><option value="168">7 hari</option></select>
+            <button id="sWaResync" title="Muat pesan yang terlewat dari WhatsApp">Sinkron ulang pesan</button>
           </div>
           <div class="stat">Ganti nomor atau scan ulang: klik <b>Putuskan nomor ini</b>, lalu scan QR baru. Tidak perlu restart server. Chat, label, dan pengguna tetap tersimpan.</div>
           <details id="waEvBox"><summary class="stat">Riwayat koneksi</summary><div class="tablewrap"><table class="grid" id="waEvTable"></table></div>
@@ -732,6 +796,17 @@ const state = { me: null, meta: null, perms: new Set(), view: null, filter: 'una
   labels: [], branches: [], clockOffset: 0, remTab: 'today', remScope: 'mine', pendingDraft: null, summary: {} };
 const can = (p) => p.split(',').some((x) => state.perms.has(x.trim()));
 const isMobile = () => matchMedia('(max-width: 860px)').matches;
+// Ringkasan pengalihan bot dan peringatan harga iklan di atas percakapan.
+function renderBotBox(c) {
+  const box = $('botBox');
+  box.innerHTML = '';
+  const parts = [];
+  if (c.bot_state === 'handoff' && c.handoff_summary) parts.push(el('div', { class: 'botbox' }, el('b', {}, `⇢ Dialihkan dari bot${c.handoff_at ? ' · ' + fmtDT(c.handoff_at) : ''}`), '\n', c.handoff_summary));
+  else if (c.bot_state === 'active') parts.push(el('div', { class: 'botbox' }, '🤖 Percakapan ini sedang dijawab asisten bot. Bot berhenti begitu Anda membalas atau mengambil tiket.'));
+  if (c.ad_check) parts.push(el('div', { class: 'botbox warn' }, el('b', {}, '⚠ Cek harga iklan'), '\n', c.ad_check));
+  box.append(...parts);
+  box.classList.toggle('hidden', !parts.length);
+}
 // Kartu "datang dari iklan" di atas pesan pertama pelanggan.
 function adCard(a) {
   return el('div', { class: 'adcard' },
@@ -1001,6 +1076,9 @@ async function loadChats() {
     if (c.status !== 'Aktif') chips.push(el('span', { class: 'badge' }, c.status));
     if (c.branch_name) chips.push(el('span', { class: 'badge branch' }, c.branch_name));
     if (c.ad_at) chips.push(el('span', { class: 'badge ad', title: adName(c) }, '📣 Iklan'));
+    if (c.bot_state === 'active') chips.push(el('span', { class: 'badge bot', title: 'Dijawab asisten bot' }, '🤖 Bot'));
+    if (c.bot_state === 'handoff') chips.push(el('span', { class: 'badge handoff', title: c.handoff_reason || '' }, '⇢ Perlu CS'));
+    if (c.booking_status === 'Menunggu konfirmasi CS') chips.push(el('span', { class: 'badge bookreq' }, 'Booking menunggu'));
     for (const id of (c.label_ids ? String(c.label_ids).split(',') : [])) { const l = labelById(id); if (l) chips.push(labelChip(l)); }
     if (c.next_reminder_at) chips.push(el('span', { class: 'badge', title: 'Reminder berikutnya' }, `⏰ ${shortWhen(c.next_reminder_at)}`));
     box.append(el('div', { class: 'chat' + (state.current === c.chat_id ? ' active' : ''), onclick: () => openChat(c.chat_id) },
@@ -1038,6 +1116,7 @@ async function loadConversation(scroll) {
   ['convHead', 'msgs', 'detail'].forEach((id) => $(id).classList.remove('hidden'));
   $('cName').textContent = displayName(c);
   $('cPhone').textContent = `${phoneText(c)}${c.branch_name ? ' · ' + c.branch_name : ''}`;
+  renderBotBox(c);
   if (c.ad_at) $('cPhone').append(c.ad_url ? el('a', { class: 'adchip', href: c.ad_url, target: '_blank', rel: 'noopener', title: 'Buka iklan / post yang diklik pelanggan' }, `📣 ${adName(c)}`)
     : el('span', { class: 'adchip' }, `📣 ${adName(c)}`));
   $('cSlaTimer').innerHTML = ''; const pill = slaPill(c); if (pill) $('cSlaTimer').append(pill);
@@ -1086,9 +1165,12 @@ async function loadConversation(scroll) {
     const ctxText = ctx && { reply: 'Balasan publik di post Threads', mention: 'Mention di Threads', public_reply: 'Balasan publik', story_reply: 'Membalas story Instagram' }[ctx.kind];
     const ctxEl = ctx?.kind === 'ad' ? adCard(ctx) : ctxText ? el('div', { class: 'ctx' }, ctxText, ctx.url ? [' · ', el('a', { href: ctx.url, target: '_blank', rel: 'noopener' }, 'lihat')] : null) : null;
     const st = m.status === 'sending' ? ' · menerbitkan…' : m.status === 'failed' ? ' · GAGAL terkirim' : '';
-    const viaHp = chOf(c) === 'wa' ? 'HP' : chOf(c) === 'ig' ? 'Aplikasi IG' : 'Threads';
-    box.append(el('div', { class: 'msg' + (m.from_me ? ' me' : '') + (m.sent_by === 'Blast' ? ' blast' : '') + (m.status === 'failed' ? ' failed' : '') }, ctxEl, media, m.body || '',
-      el('div', { class: 'meta' }, (m.from_me ? (m.sent_by || viaHp) + ' · ' : '') + fmtTime(m.ts) + st)));
+    const viaHp = chOf(c) === 'wa' ? 'Tidak diketahui' : chOf(c) === 'ig' ? 'Aplikasi IG' : 'Threads';
+    const who = !m.from_me ? null : m.source === 'bot' ? el('span', { class: 'src' }, '🤖 Bot')
+      : m.source === 'wa_direct' ? el('span', { class: 'src', title: 'Dibalas langsung dari aplikasi WhatsApp' }, `WhatsApp langsung · ${m.sender_device || 'pengirim tidak diketahui'}`)
+      : m.source === 'blast' ? 'Blast' : (m.sent_by || viaHp);
+    box.append(el('div', { class: 'msg' + (m.from_me ? ' me' : '') + (m.source === 'blast' || m.sent_by === 'Blast' ? ' blast' : '') + (m.source === 'bot' ? ' bot' : '') + (m.source === 'wa_direct' ? ' direct' : '') + (m.status === 'failed' ? ' failed' : '') }, ctxEl, media, m.body || '',
+      el('div', { class: 'meta' }, who, who ? ' · ' : '', fmtTime(m.ts) + st)));
   }
   if (scroll || nearBottom) box.scrollTop = box.scrollHeight;
   fillDetail(c, manage);
@@ -1160,7 +1242,21 @@ $('quickSel').onchange = (e) => {
   e.target.value = '';
 };
 
+function fillBotInfo(c) {
+  const b = $('fBotInfo');
+  b.innerHTML = '';
+  let br = null;
+  try { br = c.booking_request ? JSON.parse(c.booking_request) : null; } catch {}
+  const rows = [];
+  if (br && (br.service || br.day)) rows.push(el('div', {}, el('b', {}, 'Permintaan dari bot: '), [br.service, br.branch, br.day, br.time].filter(Boolean).join(' · '),
+    el('div', { class: 'stat' }, br.status === 'waiting_cs' ? 'Menunggu konfirmasi CS — ubah Status booking ke "Terjadwal" setelah jadwal dikunci.' : br.status === 'confirmed' ? `Terkonfirmasi${br.confirmed_by ? ' oleh ' + br.confirmed_by : ''}` : 'Masih dilengkapi pelanggan')));
+  const t = (label, v) => (v ? el('div', { class: 'stat' }, `${label}: ${fmtDT(v)}`) : null);
+  const times = [t('Jawaban bot pertama', c.bot_first_answer_at), t('Dialihkan ke CS', c.handoff_at), t('Respons manusia pertama', c.human_first_reply_at), t('Booking terkonfirmasi', c.booking_confirmed_at)].filter(Boolean);
+  b.append(...rows, ...times);
+  b.classList.toggle('hidden', !rows.length && !times.length);
+}
 function fillDetail(c, manage) {
+  fillBotInfo(c);
   const ab = $('fAdBox');
   ab.innerHTML = '';
   ab.classList.toggle('hidden', !c.ad_at);
@@ -1494,7 +1590,7 @@ async function loadSettings() {
   $('sTplNoReply').value = s.tpl_no_reply; $('sTplH1').value = s.tpl_h1; $('sTplH7').value = s.tpl_h7; $('sTplH30').value = s.tpl_h30;
   $('sLogoPreview').classList.toggle('hidden', !s.has_logo); $('sLogoDel').classList.toggle('hidden', !s.has_logo);
   if (s.has_logo) $('sLogoPreview').src = `/clinic-logo?t=${Date.now()}`;
-  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign(); renderWaEvents();
+  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign(); renderWaEvents(); renderBot();
 }
 async function renderChannels() {
   const box = $('channelBox');
@@ -1568,6 +1664,94 @@ async function renderWaEvents() {
   const drops = rows.filter((r) => r.note && r.note.startsWith('Terputus sendiri') && Date.now() - r.ts < 7 * 86400000).length;
   if (drops) $('waEvBox').open = true;
 }
+// ---------- Bot & asisten malam ----------
+const DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const MODE_TEXT = { off: 'Mati', faq: 'FAQ jam operasional', night: 'Asisten malam' };
+let botEdit = { cat: null, faq: null };
+async function renderBot() {
+  if (!can('manage_settings')) return;
+  let d; try { d = await api('/api/bot'); } catch { return; }
+  const st = d.settings;
+  $('botNow').textContent = `Sekarang ${d.now.open ? 'jam operasional' : 'di luar jam operasional'} · bot: ${MODE_TEXT[d.now.mode]}${d.now.open ? '' : ` · buka lagi ${d.now.nextOpen}`}`;
+  $('bFaq').checked = st.bot_faq_on === '1'; $('bNight').checked = st.bot_night_on === '1';
+  let hours = {}; try { hours = JSON.parse(st.bot_hours || '{}'); } catch {}
+  const hg = $('bHours'); hg.innerHTML = '';
+  for (const k of [1, 2, 3, 4, 5, 6, 0]) hg.append(el('span', {}, DAYS[k]), el('input', { 'data-day': k, value: hours[k] || '', placeholder: 'tutup' }));
+  $('bProvider').value = st.bot_ai_provider || 'none';
+  $('bModelO').value = st.bot_ai_model_openai || ''; $('bModelA').value = st.bot_ai_model_anthropic || '';
+  const ki = (k) => (k.fromEnv ? `dari .env (…${k.last4})` : k.set ? `tersimpan (…${k.last4})` : 'belum diisi');
+  $('bKeyO').value = ''; $('bKeyA').value = '';
+  $('bKeyO').placeholder = d.keys.openai.set ? '•••• tersimpan, isi untuk mengganti' : 'sk-…';
+  $('bKeyA').placeholder = d.keys.anthropic.set ? '•••• tersimpan, isi untuk mengganti' : 'sk-ant-…';
+  $('bKeyInfo').textContent = `Key OpenAI: ${ki(d.keys.openai)} · Key Anthropic: ${ki(d.keys.anthropic)} · AI ${d.aiReady ? 'siap dipakai' : 'belum siap (bot memakai katalog/FAQ)'}`;
+  $('bDebounce').value = st.bot_debounce_sec; $('bMax').value = st.bot_max_msgs;
+  $('bPriceText').value = st.bot_pricelist_text || ''; $('bPriceUrl').value = st.bot_pricelist_url || '';
+  const stat = Object.fromEntries(d.stats.map((x) => [x.status, x.n]));
+  $('bStats').textContent = `7 hari: ${stat.sent || 0} jawaban bot, ${d.handoffs7d} dialihkan ke CS, ${(stat.cancelled || 0) + (stat.superseded || 0)} dibatalkan (staf mengambil alih / pesan baru)`;
+  // Cabang
+  table('bBranches', ['Cabang', 'Alamat', 'Link Maps (https)', 'Jam', ''], d.branches.map((b) => {
+    const a = el('input', { value: b.address || '' }), mp = el('input', { value: b.maps_url || '' }), h = el('input', { value: b.hours_note || '' });
+    return [b.name, el('td', {}, a), el('td', {}, mp), el('td', {}, h), el('td', {}, el('button', { class: 'small', onclick: async () => {
+      try { await api(`/api/branches/${b.id}/info`, { method: 'PUT', body: { address: a.value, maps_url: mp.value, hours_note: h.value } }); toast('Info cabang disimpan'); } catch (e) { alert(e.message); } } }, 'Simpan'))];
+  }));
+  if (!d.branches.length) $('bBranches').append(el('tr', {}, el('td', { colspan: 5, class: 'stat' }, 'Belum ada cabang. Tambahkan di kartu Cabang.')));
+  // Katalog
+  const brName = (id) => d.branches.find((b) => b.id === id)?.name || 'Semua';
+  table('bCatalog', ['Jenis', 'Nama', 'Harga', 'Isi paket', 'Cabang', 'ID iklan', 'Aktif', ''], d.catalog.map((it) => [it.kind === 'promo' ? 'Promo' : 'Layanan', it.name,
+    it.price ? 'Rp' + Number(it.price).toLocaleString('id-ID') : it.price_note || '–', it.package || '', brName(it.branch_id), it.ad_ids || '', it.active ? 'Ya' : 'Tidak',
+    el('td', {}, el('button', { class: 'small', onclick: () => { botEdit.cat = it; catForm(d); } }, 'Ubah'), ' ',
+      el('button', { class: 'small danger', onclick: async () => { if (confirm(`Hapus ${it.name}?`)) { await api(`/api/bot/catalog/${it.id}`, { method: 'DELETE' }); renderBot(); } } }, 'Hapus'))]));
+  catForm(d);
+  table('bFaqTable', ['Pertanyaan', 'Kata kunci', 'Jawaban', ''], d.faq.map((f) => [f.question, f.keywords || '', f.answer,
+    el('td', {}, el('button', { class: 'small', onclick: () => { botEdit.faq = f; faqForm(); } }, 'Ubah'), ' ',
+      el('button', { class: 'small danger', onclick: async () => { if (confirm('Hapus FAQ ini?')) { await api(`/api/bot/faq/${f.id}`, { method: 'DELETE' }); renderBot(); } } }, 'Hapus'))]));
+  faqForm();
+}
+function catForm(d) {
+  const it = botEdit.cat || {};
+  const f = $('bCatForm'); f.innerHTML = '';
+  const inp = (k, ph, type = 'text') => el('input', { 'data-k': k, type, value: it[k] ?? '', placeholder: ph });
+  f.append(el('label', {}, 'Jenis', el('select', { 'data-k': 'kind' }, el('option', { value: 'promo', ...(it.kind === 'promo' ? { selected: '' } : {}) }, 'Promo'), el('option', { value: 'service', ...(it.kind !== 'promo' ? { selected: '' } : {}) }, 'Layanan'))),
+    el('label', {}, 'Nama', inp('name', 'Mis. Botox Promo Desember')), el('label', {}, 'Harga (angka rupiah)', inp('price', '699000', 'number')),
+    el('label', {}, 'Catatan harga', inp('price_note', 'Mis. per area')), el('label', {}, 'Cabang', el('select', { 'data-k': 'branch_id' }, el('option', { value: '' }, 'Semua cabang'), ...(d?.branches || []).map((b) => el('option', { value: b.id, ...(it.branch_id === b.id ? { selected: '' } : {}) }, b.name)))),
+    el('label', {}, 'ID iklan Meta (pisahkan koma)', inp('ad_ids', '1202…')), el('label', {}, 'Kata kunci (pisahkan koma)', inp('keywords', 'botox, toksin')),
+    el('label', {}, 'Isi paket', el('textarea', { 'data-k': 'package' }, it.package || '')), el('label', {}, 'Syarat', el('textarea', { 'data-k': 'terms' }, it.terms || '')),
+    el('label', { class: 'switch', style: 'align-self:center' }, el('input', { type: 'checkbox', 'data-k': 'active', ...(it.active === 0 ? {} : { checked: '' }) }), el('span', { class: 'tr' }), 'Aktif'),
+    el('div', { class: 'row' }, el('button', { class: 'primary', onclick: async () => {
+      const body = {}; f.querySelectorAll('[data-k]').forEach((x) => { body[x.dataset.k] = x.type === 'checkbox' ? x.checked : x.value; });
+      try { await api(it.id ? `/api/bot/catalog/${it.id}` : '/api/bot/catalog', { method: it.id ? 'PUT' : 'POST', body }); botEdit.cat = null; toast('Katalog disimpan'); renderBot(); } catch (e) { alert(e.message); }
+    } }, it.id ? 'Simpan perubahan' : 'Tambah ke katalog'), it.id ? el('button', { onclick: () => { botEdit.cat = null; renderBot(); } }, 'Batal') : null));
+}
+function faqForm() {
+  const f0 = botEdit.faq || {};
+  const f = $('bFaqForm'); f.innerHTML = '';
+  const qn = el('input', { value: f0.question || '', placeholder: 'Mis. Apakah bisa bayar pakai kartu kredit?' });
+  const kw = el('input', { value: f0.keywords || '', placeholder: 'kartu kredit, cicilan, debit' });
+  const an = el('textarea', {}, f0.answer || '');
+  f.append(el('label', {}, 'Pertanyaan', qn), el('label', {}, 'Kata kunci (pisahkan koma)', kw), el('label', {}, 'Jawaban resmi', an),
+    el('div', { class: 'row' }, el('button', { class: 'primary', onclick: async () => {
+      try { await api(f0.id ? `/api/bot/faq/${f0.id}` : '/api/bot/faq', { method: f0.id ? 'PUT' : 'POST', body: { question: qn.value, keywords: kw.value, answer: an.value } }); botEdit.faq = null; toast('FAQ disimpan'); renderBot(); } catch (e) { alert(e.message); }
+    } }, f0.id ? 'Simpan perubahan' : 'Tambah FAQ'), f0.id ? el('button', { onclick: () => { botEdit.faq = null; renderBot(); } }, 'Batal') : null));
+}
+$('bSave').onclick = async () => {
+  const hours = {}; document.querySelectorAll('#bHours [data-day]').forEach((x) => { hours[x.dataset.day] = x.value.trim(); });
+  const body = { bot_faq_on: $('bFaq').checked, bot_night_on: $('bNight').checked, bot_hours: hours, bot_ai_provider: $('bProvider').value,
+    bot_ai_model_openai: $('bModelO').value, bot_ai_model_anthropic: $('bModelA').value, bot_debounce_sec: $('bDebounce').value, bot_max_msgs: $('bMax').value,
+    bot_pricelist_text: $('bPriceText').value, bot_pricelist_url: $('bPriceUrl').value };
+  if ($('bKeyO').value.trim()) body.key_openai = $('bKeyO').value.trim();
+  if ($('bKeyA').value.trim()) body.key_anthropic = $('bKeyA').value.trim();
+  try { await api('/api/bot', { method: 'PUT', body }); toast('Pengaturan bot disimpan'); renderBot(); } catch (e) { alert(e.message); }
+};
+$('bTestAi').onclick = async () => {
+  $('bTestRes').textContent = 'Menghubungi…';
+  try { const r = await api('/api/bot/test-ai', { method: 'POST' }); $('bTestRes').textContent = `✓ ${r.provider} (${r.model}) menjawab`; } catch (e) { $('bTestRes').textContent = `✗ ${e.message}`; }
+};
+$('bTry').onclick = async () => {
+  const r = await api('/api/bot/preview', { method: 'POST', body: { text: $('bTryText').value, adId: $('bTryAd').value.trim() || null } });
+  const box = $('bTryRes'); box.classList.remove('hidden');
+  box.textContent = (r.reply ? `Balasan bot:\n${r.reply}` : 'Bot tidak membalas sendiri.') + (r.handoff ? `\n\n⇢ Dialihkan ke CS: ${r.handoff}` : '') + (r.flag ? `\n⚠ ${r.flag}` : '') + `\n\n(Mode saat ini: ${MODE_TEXT[r.mode]}. Uji coba ini memakai aturan katalog, tanpa AI, dan tidak mengirim apa pun.)`;
+};
+
 // ---------- Pembagian chat otomatis ----------
 const ASSIGN_HELP = { load: 'Chat baru diberikan ke CS yang sedang paling sedikit memegang chat aktif (24 jam terakhir). Cocok kalau kecepatan CS berbeda-beda.',
   rr: 'Chat baru diberikan bergiliran satu per satu, jadi jumlah chat yang diterima tiap CS sama rata.' };
@@ -1683,6 +1867,88 @@ $('pairBtn').onclick = async () => {
   catch (e) { $('waErr').textContent = e.message; }
 };
 
+// ---------- Emoji ----------
+// Daftar ringkas; termasuk emoji gabungan (ZWJ), warna kulit, dan bendera. Disimpan & dikirim apa adanya (UTF-8).
+const EMOJI = {
+  '😊': '😊 😁 😂 🤣 😍 🥰 😘 😉 🙂 🤗 🤩 😇 😅 😆 😎 🥹 😌 🤔 🙃 😴 😢 😭 😮 😱 😡 🥳 😋 🤭 🫶 🫡 😬'.split(' '),
+  '🙏': '🙏 🙏🏻 🙏🏽 👍 👍🏻 👍🏽 👌 👏 🙌 🤝 👋 💪 ✌️ 🤞 👉 👇 ☝️ ✋ 🤙 💅 💅🏻'.split(' '),
+  '❤️': '❤️ 🧡 💛 💚 💙 💜 🤍 🖤 💖 💕 💗 💯 ✨ 🌟 ⭐ 🔥 🎉 🎊 🎁 ✅ ☑️ ❌ ⚠️ ❗ ❓ ⏰ 📌 🔔'.split(' '),
+  '💆': '💆 💆‍♀️ 💆🏻‍♀️ 💇‍♀️ 🧖‍♀️ 👩‍⚕️ 🧑‍⚕️ 👨‍⚕️ 💉 🩺 💊 🧴 🧼 🪞 💄 💋 🌸 🌺 🌷 🍃 💧 ☀️ 🌙'.split(' '),
+  '📅': '📅 📆 🗓️ ⏳ 🕘 📍 🗺️ 🏥 🏢 🚗 📞 📱 💬 📩 💳 💰 🏷️ 🎟️ 📝 📷 🇮🇩'.split(' '),
+};
+let emojiCat = '😊';
+function recentEmoji() { try { return JSON.parse(localStorage.getItem('emojiRecent') || '[]'); } catch { return []; } }
+function renderEmoji() {
+  const cats = $('emojiCats'); cats.innerHTML = '';
+  const rec = recentEmoji();
+  const keys = [...(rec.length ? ['🕘'] : []), ...Object.keys(EMOJI)];
+  for (const k of keys) cats.append(el('button', { type: 'button', class: k === emojiCat ? 'active' : '', title: k === '🕘' ? 'Terakhir dipakai' : '', onclick: () => { emojiCat = k; renderEmoji(); } }, k));
+  const grid = $('emojiGrid'); grid.innerHTML = '';
+  for (const e of (emojiCat === '🕘' ? rec : EMOJI[emojiCat] || [])) grid.append(el('button', { type: 'button', onclick: () => insertEmoji(e) }, e));
+}
+// Sisipkan di posisi kursor (mengganti teks terpilih), lalu kursor pindah ke setelah emoji.
+function insertEmoji(e) {
+  const t = $('text');
+  const start = t.selectionStart ?? t.value.length, end = t.selectionEnd ?? t.value.length;
+  t.setRangeText(e, start, end, 'end');
+  t.focus();
+  t.dispatchEvent(new Event('input'));
+  try { const r = [e, ...recentEmoji().filter((x) => x !== e)].slice(0, 16); localStorage.setItem('emojiRecent', JSON.stringify(r)); } catch {}
+}
+$('emojiBtn').onclick = (ev) => { ev.preventDefault(); const p = $('emojiPop'); const open = p.classList.contains('hidden'); p.classList.toggle('hidden'); if (open) renderEmoji(); };
+$('emojiPop').addEventListener('click', (ev) => ev.stopPropagation()); // klik di dalam pemilih tidak menutupnya
+document.addEventListener('click', (ev) => { if (ev.target !== $('emojiBtn')) $('emojiPop').classList.add('hidden'); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') $('emojiPop').classList.add('hidden'); });
+
+// ---------- Unduh Riwayat Obrolan ----------
+$('dChatExport').onclick = () => {
+  const m = state.meta, admin = can('manage_settings');
+  const box = $('dlgBox'); box.innerHTML = '';
+  const inp = (id, type, val) => el('input', { id, type, value: val || '' });
+  const sel = (id, opts) => el('select', { id }, opts.map(([v, t]) => el('option', { value: v }, t)));
+  box.append(el('b', {}, 'Unduh Riwayat Obrolan (.xlsx)'),
+    el('div', { class: 'stat' }, 'Satu baris per pesan (tab Pesan) dan satu baris per percakapan (tab Ringkasan). Waktu dalam WIB. Nomor pelanggan disamarkan.'),
+    el('div', { class: 'grid2' },
+      el('label', {}, 'Dari', inp('xFrom', 'date', $('dFrom').value)), el('label', {}, 'Sampai', inp('xTo', 'date', $('dTo').value)),
+      el('label', {}, 'Cabang', sel('xBranch', [['', 'Semua cabang'], ...m.branches.map((b) => [b.id, b.name])])),
+      can('supervise') || admin ? el('label', {}, 'CS / PIC', sel('xCs', [['', 'Semua CS'], ...m.agents.map((a) => [a, a])])) : el('div', { class: 'stat' }, 'Hanya percakapan Anda.'),
+      el('label', {}, 'Kanal', sel('xChannel', [['', 'Semua kanal'], ['wa', 'WhatsApp'], ['ig', 'Instagram'], ['th', 'Threads']])),
+      el('label', {}, 'Sumber iklan', sel('xAd', [['', 'Semua'], ['iklan', 'Hanya dari iklan'], ['non', 'Bukan dari iklan'], ['__id', 'ID / kode iklan tertentu…']]))),
+    el('input', { id: 'xAdId', class: 'hidden', placeholder: 'ID iklan atau kode iklan' }),
+    admin ? el('label', { class: 'row' }, el('input', { type: 'checkbox', id: 'xUnmask', style: 'width:auto' }), 'Tampilkan nomor lengkap (tercatat di riwayat aktivitas)') : null,
+    el('div', { class: 'error', id: 'xErr' }),
+    el('div', { class: 'row', style: 'justify-content:flex-end' },
+      el('button', { onclick: () => $('dlg').classList.add('hidden') }, 'Batal'),
+      el('button', { class: 'primary', onclick: () => {
+        const qs = new URLSearchParams({ from: $('xFrom').value, to: $('xTo').value });
+        if ($('xBranch').value) qs.set('branch', $('xBranch').value);
+        if ($('xCs')?.value) qs.set('cs', $('xCs').value);
+        if ($('xChannel').value) qs.set('channel', $('xChannel').value);
+        const ad = $('xAd').value === '__id' ? $('xAdId').value.trim() : $('xAd').value;
+        if (ad) qs.set('ad', ad);
+        if ($('xUnmask')?.checked) qs.set('unmask', '1');
+        if ($('xFrom').value && $('xTo').value && $('xFrom').value > $('xTo').value) { $('xErr').textContent = 'Tanggal awal setelah tanggal akhir'; return; }
+        window.location.href = `/api/export/chats.xlsx?${qs}`;
+        $('dlg').classList.add('hidden');
+        toast('Menyiapkan file… unduhan mulai sebentar lagi');
+      } }, 'Unduh')));
+  $('xAd').onchange = () => $('xAdId').classList.toggle('hidden', $('xAd').value !== '__id');
+  $('dlg').classList.remove('hidden');
+};
+
+// ---------- Sinkron ulang pesan WhatsApp ----------
+$('sWaResync').onclick = async (e) => {
+  const b = e.target; b.disabled = true; const t = b.textContent; b.textContent = 'Menyinkronkan…';
+  try {
+    const r = await api('/api/wa/resync', { method: 'POST', body: { hours: Number($('sWaResyncH').value) } });
+    if (r.running) toast('Sinkron sedang berjalan');
+    else if (!r.supported) alert('Versi WAHA yang terpasang tidak menyediakan histori pesan.');
+    else alert(`Sinkron ${r.hours} jam: ${r.fetched} pesan dibaca dari WhatsApp, ${r.inserted} pesan baru ditambahkan, ${r.duplicates} sudah ada.` +
+      (r.oldest ? `\nHistori yang tersedia: ${fmtDT(r.oldest)} s.d. ${fmtDT(r.newest)}.` : '\nTidak ada pesan pada periode ini.') + (r.error ? `\nCatatan: ${r.error}` : ''));
+  } catch (err) { alert(err.message); }
+  b.disabled = false; b.textContent = t;
+};
+
 // ---------- Realtime ----------
 function listen() {
   const es = new EventSource('/api/events');
@@ -1690,6 +1956,8 @@ function listen() {
   es.onmessage = (e) => {
     const d = JSON.parse(e.data);
     if (d.type === 'wa') { refreshWa(); if (state.view === 'Settings') renderWaEvents(); return; }
+    if (d.type === 'resync') { toast(`${d.inserted} pesan terlewat dimuat dari WhatsApp`); loadChats(); return; }
+    if (d.type === 'bot') { if (state.view === 'Settings') renderBot(); return; }
     if (d.type === 'label_sync') { toast(`Sinkron label selesai: ${d.labels} label, ${d.chats} chat${d.failed ? `, ${d.failed} gagal` : ''}`); if (state.view === 'Settings') renderLabels(); return; }
     if (d.type === 'assign') { refreshMeta().then(renderDuty).catch(() => {}); if (state.view === 'Settings') renderAssign(); return; }
     if (d.type === 'blast') { if (state.view === 'Blast') loadBlasts(); return; }
