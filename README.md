@@ -63,6 +63,14 @@ CS dan Telemarketing bisa memakai aplikasi Android supaya tidak perlu membuka br
 - **Suhu lead Cold / Warm / Hot** dihitung otomatis dari aktivitas chat, dan CS bisa mengoreksi di profil pelanggan. Dashboard punya **Funnel suhu lead** (semua lead → pernah warm → pernah hot → booking → datang) dan tabel **Per kanal**. Excel mendapat kolom Kanal dan Suhu lead.
 - Cara menghubungkan akun Meta ada di [CHANNELS.md](CHANNELS.md). Tanpa pengaturan itu, aplikasi tetap berjalan seperti biasa dengan WhatsApp saja.
 
+## Bot, WhatsApp langsung, dan unduh riwayat (v3.5)
+
+- **Migrasi database berversi** dengan backup otomatis sebelum migrasi. Uji dulu pada salinan: `bash uji-migrasi.sh`. Langkah lengkap & rollback: [UPGRADE.md](UPGRADE.md#upgrade-ke-v35-bertahap).
+- **Emoji** di kolom balasan (disisipkan di posisi kursor).
+- **Balasan langsung dari aplikasi WhatsApp** masuk ke inbox berlabel *WhatsApp langsung* (dengan perangkat bila terbaca), dihitung respons manusia, dan menghentikan bot. **Sinkron ulang** histori setelah WA tersambung lagi.
+- **Bot FAQ jam operasional & asisten malam** (bawaan mati): jawaban dari katalog resmi, booking berstatus *Menunggu konfirmasi CS*, pengalihan ke CS untuk hal medis/keluhan/admin/harga khusus. Panduan: [BOT.md](BOT.md).
+- **Unduh Riwayat Obrolan** (.xlsx) di Dashboard: tab Pesan & Ringkasan, nomor tersamarkan, dibatasi role dan cabang.
+
 ## Stabilitas login & koneksi WhatsApp (v3.4.1)
 
 - **Aplikasi Android tidak minta login tiap hari**: sesi di aplikasi berlaku 30 hari dan diperpanjang otomatis selama dipakai (browser tetap 12 jam, diperpanjang saat aktif).

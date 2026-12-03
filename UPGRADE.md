@@ -88,6 +88,52 @@ Setelah dipasang: izinkan notifikasi dan "Jangan optimalkan baterai" seperti pem
 
 Catatan: tampilan baru (tab bawah, tombol Telepon, dsb.) sudah muncul di aplikasi lama begitu server di-upgrade, karena isinya dimuat dari server. APK baru diperlukan untuk judul notifikasi "Chat baru untuk Anda", pertanyaan hasil telepon, dan tombol kembali yang baru.
 
+## Upgrade ke v3.5 (bertahap)
+
+v3.5 adalah upgrade pertama yang **mengubah struktur database** (3 migrasi berversi, hanya menambah kolom dan tabel, tidak ada yang dihapus atau diubah). Ikuti urutan ini, jangan dilompati.
+
+### Tahap 0 — Uji migrasi pada salinan (aplikasi tetap jalan)
+
+```bash
+cd "/Users/rshbandar/Documents/HAUTE/IT TELEMARKETING/telemarketingmac"
+git fetch && git checkout feature/v3.5      # atau folder hasil unduhan v3.5
+bash uji-migrasi.sh
+```
+
+Skrip menyalin database yang sedang jalan (VACUUM INTO, konsisten walau WAL aktif), menjalankan migrasi v3.5 pada salinan itu di container terpisah, lalu membandingkan jumlah baris, ID, relasi, isi pesan, dan contoh data. Hasil harus **LULUS**. Aplikasi yang sedang jalan tidak disentuh. Setelah selesai, hapus folder `backups/uji-migrasi-*` (isinya data pasien).
+
+### Tahap 1 — Upgrade di jam sepi
+
+1. Umumkan ke CS: 5 menit tidak bisa kirim chat. Pesan yang masuk selama itu tetap ditampung WAHA dan masuk setelah aplikasi hidup.
+2. `bash upgrade-mac.sh` (membuat backup `backups/inbox-sebelum-upgrade-*.db`).
+3. Saat start, aplikasi otomatis membuat backup kedua di volume data (`/data/backups/sebelum-migrasi-*.db`), mengecek integritasnya, lalu menjalankan migrasi. Log: `docker compose logs app | grep Migrasi` → tiga baris `Migrasi 2026.12.03-1/2/3`.
+4. `curl -s localhost:8080/api/health` → `"version":"3.5.0"`.
+
+### Tahap 2 — Cek (bot masih mati)
+
+- [ ] Chat lama, label, reminder, riwayat booking tampil seperti sebelumnya (web dan APK 1.3).
+- [ ] Kirim dari inbox → tampil sekali, tidak ganda.
+- [ ] Balas dari HP WhatsApp klinik → muncul di inbox berlabel **WhatsApp langsung · HP utama klinik**.
+- [ ] Emoji 😊 di kolom balasan, kirim, cek di WhatsApp penerima.
+- [ ] Dashboard › **Unduh Riwayat Obrolan** → file .xlsx terbuka, nomor tersamarkan.
+- [ ] Pengaturan › Koneksi WhatsApp › **Sinkron ulang 24 jam** → tidak ada pesan ganda.
+
+### Tahap 3 — Nyalakan bot (terpisah, setelah Tahap 2 bersih minimal 1 hari)
+
+Ikuti [BOT.md](BOT.md). Mulai dengan **FAQ jam operasional** saja; asisten malam setelah katalog dan FAQ terbukti benar lewat **Coba bot**.
+
+### Rollback v3.5
+
+Urutan dari yang paling aman. **Jangan langsung memulihkan backup**: pesan yang masuk setelah upgrade akan hilang.
+
+1. **Matikan bot** (Pengaturan › Bot, dua sakelar off). Kalau masalahnya di bot, cukup ini.
+2. **Kembali ke kode v3.4.2, database tetap**:
+   ```bash
+   git checkout 49b48ed -- . && bash upgrade-mac.sh
+   ```
+   Sudah diuji: v3.4.2 berjalan normal di database yang sudah dimigrasi, kolom baru diabaikan, pesan baru tetap tersimpan. Saat nanti naik lagi ke v3.5, migrasi tidak diulang dan pesan yang masuk selama di v3.4.2 dilengkapi otomatis (sumber pesan, ID WhatsApp).
+3. **Pulihkan backup** hanya kalau database rusak (integrity_check gagal). Pesan setelah upgrade bisa diambil lagi sebagian lewat **Sinkron ulang** (maks. 7 hari, sejauh yang tersimpan di sesi WAHA).
+
 ## 4. Setelah upgrade v3.3: aktifkan & cek
 
 Login sebagai admin:
@@ -112,6 +158,18 @@ bash upgrade-mac.sh               # build ulang dengan data yang sama
 ```
 
 Database tetap bisa dipakai versi lama (kolom baru diabaikan). Untuk kembali persis ke data sebelum upgrade, pulihkan file `backups/inbox-sebelum-upgrade-*.db` (minta bantuan DevOps). Setelah masalah beres: `git checkout main -- .` lalu upgrade lagi.
+
+## Ringkasan perubahan v3.5
+
+| Perubahan | Catatan |
+| --- | --- |
+| Migrasi database berversi + backup otomatis sebelum migrasi | Tabel `schema_migrations`; skrip `uji-migrasi.sh` |
+| Emoji di kolom balasan | Disisipkan di posisi kursor; tersimpan utuh di riwayat dan export |
+| Balasan langsung dari aplikasi WhatsApp masuk ke inbox | Label *WhatsApp langsung*, dihitung respons manusia, menghentikan bot |
+| Sinkron ulang histori | Otomatis setelah WA tersambung lagi (≤72 jam), manual oleh admin (≤7 hari) |
+| Bot FAQ jam operasional & asisten malam | Bawaan **mati**. Lihat [BOT.md](BOT.md) |
+| SLA terpisah: jawaban bot, dialihkan, respons manusia pertama, booking terkonfirmasi | Definisi SLA manusia lama tidak berubah |
+| Unduh Riwayat Obrolan (.xlsx) | Dashboard; dibatasi role & cabang di server; tercatat di Riwayat aktivitas |
 
 ## Ringkasan perubahan v3.4.1
 
