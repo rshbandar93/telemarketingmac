@@ -104,12 +104,34 @@ bash deploy-from-mac.sh root@IP_VPS
 
 ### Pindah dari Mac ke VPS
 
-1. Di Mac: `bash start-local.sh backup`.
-2. Pasang di VPS seperti di atas, lalu salin backup terbarunya:
+Data (chat, kontak, label, reminder, pengguna) ikut pindah lewat backup. Sesi WhatsApp tidak ikut: scan QR ulang di VPS.
+
+1. Di VPS, siapkan folder dan `.env` **sebelum** pemasangan pertama. Pakai `APP_SECRET` yang sama dengan `.env.local` di Mac, supaya API key bot yang tersimpan terenkripsi tetap terbaca:
 
 ```bash
-scp backups/inbox-TANGGAL.db root@IP_VPS:/opt/inbox-wa/data/inbox.db
-ssh root@IP_VPS "cd /opt/inbox-wa && chown 1000:1000 data/inbox.db && docker compose restart app"
+ssh root@IP_VPS
+mkdir -p /opt/inbox-wa/data && cd /opt/inbox-wa && umask 077
+cat > .env <<ENV
+DOMAIN=inbox.namaklinik.id
+APP_SECRET=<salin dari .env.local di Mac>
+WAHA_API_KEY=$(openssl rand -hex 24)
+WEBHOOK_TOKEN=$(openssl rand -hex 24)
+BLAST_PER_HOUR=10
+BLAST_HOURS=8-20
+BLAST_COOLDOWN_DAYS=7
+ENV
 ```
 
-3. Scan ulang QR di VPS, lalu hentikan versi Mac: `bash start-local.sh stop`. Jangan jalankan keduanya bersamaan dengan nomor WA yang sama.
+2. Di Mac, di jam sepi: backup lalu hentikan. Jangan jalankan dua server dengan nomor WA yang sama.
+
+```bash
+bash start-local.sh backup
+bash start-local.sh stop
+scp backups/inbox-TANGGAL.db root@IP_VPS:/opt/inbox-wa/data/inbox.db
+ssh root@IP_VPS "chown 1000:1000 /opt/inbox-wa/data/inbox.db"
+```
+
+3. Pasang: `bash deploy-from-mac.sh root@IP_VPS`. Migrasi database jalan otomatis saat start, dengan backup sebelum migrasi.
+4. Login di `https://DOMAIN` dengan akun yang sama seperti di Mac, lalu scan QR. Di HP WhatsApp klinik, hapus perangkat tertaut lama (server Mac) dari **Perangkat tertaut**.
+5. Admin: Pengaturan › Koneksi WhatsApp › **Sinkron ulang** untuk mengambil pesan selama perpindahan. Ganti alamat server di APK Android ke `https://DOMAIN`.
+6. Hapus file backup sementara di Mac setelah VPS dipastikan berjalan.

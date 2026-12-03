@@ -23,7 +23,7 @@ case "${1:-start}" in
   backup)
     mkdir -p backups
     f="backups/inbox-$(date +%Y%m%d-%H%M).db"
-    $C exec -T app node -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('/data/inbox.db').exec(\"VACUUM INTO '/tmp/b.db'\")"
+    $C exec -T app node -e "const {DatabaseSync}=require('node:sqlite');require('fs').rmSync('/tmp/b.db',{force:true});new DatabaseSync('/data/inbox.db').exec(\"VACUUM INTO '/tmp/b.db'\")"
     $C cp app:/tmp/b.db "$f"
     ok "Backup: $f"; exit 0 ;;
 esac

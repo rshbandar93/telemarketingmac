@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 ok()   { echo -e "\033[32m✓ $*\033[0m"; }
 fail() { echo -e "\033[31m✗ $*\033[0m"; exit 1; }
 
-docker info >/dev/null 2>&1 || fail "Docker Desktop belum jalan."
+docker info >/dev/null 2>&1 || fail "Docker belum jalan (Mac: buka Docker Desktop; VPS: systemctl start docker)."
 CONTAINER="$(docker ps --filter "label=com.docker.compose.service=app" --format '{{.Names}}' | head -1 || true)"
 [ -n "$CONTAINER" ] || fail "MAC Inbox tidak sedang jalan. Jalankan dulu supaya database bisa disalin."
 
@@ -28,7 +28,7 @@ docker build -q -t macinbox-uji-migrasi ./app >/dev/null
 ok "Image macinbox-uji-migrasi siap"
 
 echo "== 3. Jalankan migrasi pada salinan dan bandingkan"
-docker run --rm -v "$PWD/$DIR:/uji" macinbox-uji-migrasi \
+docker run --rm --user 0 -e NODE_NO_WARNINGS=1 -v "$PWD/$DIR:/uji" macinbox-uji-migrasi \
   node scripts/verify-migration.mjs /uji/salinan.db /uji/kerja > "$DIR/laporan.json" || true
 cat "$DIR/laporan.json"
 

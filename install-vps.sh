@@ -12,6 +12,12 @@ fail() { echo -e "\033[31m✗ $*\033[0m"; exit 1; }
 [ "$(id -u)" -eq 0 ] || fail "Jalankan sebagai root (atau pakai sudo)."
 grep -qi ubuntu /etc/os-release 2>/dev/null || warn "Script ini diuji untuk Ubuntu 22.04/24.04."
 
+# Update: backup dulu kalau aplikasi sedang jalan (database + sesi WhatsApp, lihat backup-vps.sh).
+if command -v docker >/dev/null 2>&1 && [ -f data/inbox.db ] && docker compose ps --status running --services 2>/dev/null | grep -q '^app$'; then
+  echo "== 0/6 Backup sebelum update"
+  bash backup-vps.sh || fail "Backup gagal. Update dibatalkan, versi lama tetap jalan."
+fi
+
 echo "== 1/6 Docker"
 if ! command -v docker >/dev/null 2>&1; then
   curl -fsSL https://get.docker.com | sh
@@ -86,5 +92,6 @@ Selesai. Langkah berikutnya:
   3. Kirim chat tes "Halo #TES01" dari nomor lain
 
 Log:     docker compose logs -f app
-Update:  bash install-vps.sh   (setelah file baru di-upload)
+Update:  bash install-vps.sh   (setelah file baru di-upload; backup otomatis dulu)
+Backup:  bash backup-vps.sh   (pasang cron harian, lihat isi script)
 MSG
