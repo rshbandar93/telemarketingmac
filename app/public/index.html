@@ -115,6 +115,17 @@
   .msg.direct { box-shadow: inset 0 0 0 1.5px #9cc9a8; }
   .msg.auto { background: #f1f3f6; color: #3b4352; box-shadow: inset 0 0 0 1px #d5dae2; }
   .adchip.guess, .badge.guess { background: #fff6e0; color: #7a5600; }
+  #adStrip { display: flex; gap: 10px; align-items: flex-start; background: #fffaf0; border-bottom: 1px solid #ecd9ad; padding: 8px 14px; font-size: 13px; cursor: pointer; }
+  #adStrip img { width: 46px; height: 46px; object-fit: cover; border-radius: 8px; flex: none; background: #eee; }
+  #adStrip .k { font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--gold); }
+  #adStrip .n { font-weight: 600; }
+  #adStrip .p { color: #2b5a33; font-weight: 600; }
+  #adStrip .w { color: #9a4b00; font-weight: 600; }
+  #adStrip .sub { color: var(--muted); }
+  #adStrip.guess { background: #fff6e0; }
+  @media (max-width: 860px) { #cPhone .adchip { display: none; } #adStrip { padding: 6px 10px; font-size: 12.5px; } #adStrip .sub { display: none; } #adStrip img { width: 38px; height: 38px; } }
+  .ma-row { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .ma-row img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; background: #eee; }
   .ar-row { display: grid; grid-template-columns: 1fr 200px auto; gap: 8px; align-items: start; margin-bottom: 8px; }
   .ar-row textarea { min-height: 54px; }
   #arCand .h { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--gold); }
@@ -452,6 +463,7 @@
           <a class="iconbtn call m-only hidden" id="callBtn" href="#" title="Telepon pelanggan">📞</a>
           <button id="detailBtn" title="Detail pelanggan"><span class="d-only">Detail</span><span class="m-only">ⓘ</span></button>
         </div>
+        <div id="adStrip" class="hidden" title="Iklan yang ditanyakan pasien. Klik untuk detail."></div>
         <div id="botBox" class="hidden"></div>
         <div id="msgs" class="hidden"></div>
         <div class="notice hidden" id="lockNotice"></div>
@@ -654,6 +666,16 @@
             <label>Target konversi booking (%) <input type="number" min="1" max="100" id="sBook"></label>
           </div>
           <div class="stat">Warna timer: sampai batas SLA normal, lewat SLA kuning (peringatan), lewat 15 menit oranye (prioritas), lewat 30 menit merah (kritis).</div>
+        </div>
+        <div class="card" id="maCard">
+          <div class="row"><h2>Meta Ads: kenali iklan yang ditanyakan</h2><span class="spacer"></span><span class="stat" id="maStat"></span></div>
+          <div class="stat">Dengan token Meta Ads (izin <b>ads_read</b>, dari Business Settings › Pengguna sistem), setiap chat dari iklan menampilkan nama campaign, ad set, iklan, teks, dan gambar iklannya. Token disimpan terenkripsi di server dan tidak pernah dikirim ke browser.</div>
+          <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">
+            <input id="maToken" type="password" autocomplete="off" placeholder="Tempel token baru" style="flex:1;min-width:220px">
+            <button id="maSave">Simpan token</button><button class="small" id="maTest">Tes koneksi</button><button class="small" id="maRefresh">Segarkan data iklan</button><button class="small danger" id="maClear">Hapus token</button>
+          </div>
+          <div id="maMsg" class="stat" style="margin-top:6px"></div>
+          <div id="maList" style="margin-top:8px"></div>
         </div>
         <div class="card" id="arCard">
           <div class="row"><h2>Balasan otomatis WhatsApp Business / Meta</h2><span class="spacer"></span><span class="stat" id="arStat"></span></div>
@@ -1130,6 +1152,7 @@ async function loadConversation(scroll) {
   $('cName').textContent = displayName(c);
   $('cPhone').textContent = `${phoneText(c)}${c.branch_name ? ' · ' + c.branch_name : ''}`;
   renderBotBox(c);
+  renderAdStrip(c);
   if (c.ad_at) $('cPhone').append(c.ad_url ? el('a', { class: 'adchip', href: c.ad_url, target: '_blank', rel: 'noopener', title: 'Buka iklan / post yang diklik pelanggan' }, `📣 ${adName(c)}`)
     : el('span', { class: 'adchip' }, `📣 ${adName(c)}`));
   else if (c.campaign_guess) $('cPhone').append(el('span', { class: 'adchip guess', title: `Perkiraan dari ${c.campaign_guess_via || 'teks chat'}, bukan dari data iklan Meta` }, `≈ ${c.campaign_guess} (perkiraan)`));
@@ -1284,7 +1307,14 @@ function fillDetail(c, manage) {
     c.ad_body && !an.startsWith(c.ad_body.slice(0, 50)) ? el('div', { class: 'stat' }, c.ad_body) : null,
     el('div', { class: 'stat' }, `${c.ad_app || 'Meta'} · klik ${fmtDT(c.ad_at)}${c.ad_id ? ' · ID ' + c.ad_id : ''}`),
     c.ad_url ? el('a', { href: c.ad_url, target: '_blank', rel: 'noopener' }, 'Lihat iklan / post ↗') : null,
-    c.ad_greeting ? el('div', { class: 'stat' }, `Salam otomatis: “${c.ad_greeting}”`) : null].filter(Boolean));
+    c.ad_greeting ? el('div', { class: 'stat' }, `Salam otomatis: “${c.ad_greeting}”`) : null,
+    c.ad_info?.meta?.adset ? el('div', { class: 'stat' }, `Ad set: ${c.ad_info.meta.adset}${c.ad_info.meta.status ? ' · ' + c.ad_info.meta.status : ''}`) : null,
+    c.ad_info?.metaError && can('manage_settings') ? el('div', { class: 'stat', style: 'color:#9a4b00' }, `Meta Ads: ${c.ad_info.metaError}`) : null].filter(Boolean));
+  if (c.ad_info?.promo) {
+    const p = c.ad_info.promo;
+    ab.append(el('div', { class: 'h', style: 'margin-top:6px' }, `PROMO RESMI (cocok lewat ${p.via})`), el('b', {}, promoText(p)),
+      ...[p.package && `Isi paket: ${p.package}`, p.branch && `Cabang: ${p.branch}`, p.terms && `Syarat: ${p.terms}`].filter(Boolean).map((t) => el('div', { class: 'stat' }, t)));
+  }
   let raw = $('fRaw');
   if (!raw) { raw = el('a', { id: 'fRaw', class: 'stat', style: 'display:block' }, '⬇ Data diagnosa pesan (admin)'); $('dProfile').append(raw); }
   raw.classList.toggle('hidden', !(can('manage_settings') && chOf(c) === 'wa'));
@@ -1607,7 +1637,7 @@ async function loadSettings() {
   $('sTplNoReply').value = s.tpl_no_reply; $('sTplH1').value = s.tpl_h1; $('sTplH7').value = s.tpl_h7; $('sTplH30').value = s.tpl_h30;
   $('sLogoPreview').classList.toggle('hidden', !s.has_logo); $('sLogoDel').classList.toggle('hidden', !s.has_logo);
   if (s.has_logo) $('sLogoPreview').src = `/clinic-logo?t=${Date.now()}`;
-  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign(); renderWaEvents(); renderBot(); renderAutoReplies();
+  await refreshMeta(); renderBranches(); await renderLabels(); refreshWa(); renderChannels(); renderAssign(); renderWaEvents(); renderBot(); renderAutoReplies(); renderMetaAds();
 }
 async function renderChannels() {
   const box = $('channelBox');
@@ -1685,6 +1715,48 @@ async function renderWaEvents() {
 const DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const MODE_TEXT = { off: 'Mati', faq: 'FAQ jam operasional', night: 'Asisten malam' };
 let botEdit = { cat: null, faq: null };
+// ----- Iklan yang ditanyakan pasien (strip di atas chat) -----
+const rp = (n) => 'Rp' + Number(n).toLocaleString('id-ID');
+function promoText(p) { return p ? `${p.name}${p.price ? ' · ' + rp(p.price) : p.price_note ? ' · ' + p.price_note : ''}` : ''; }
+function renderAdStrip(c) {
+  const box = $('adStrip'); box.innerHTML = ''; box.classList.remove('guess');
+  const ai = c.ad_info || null;
+  if (!c.ad_at && !c.campaign_guess) { box.classList.add('hidden'); return; }
+  const m = ai?.meta;
+  const thumb = m?.thumb || c.ad_thumb;
+  const lines = [];
+  if (c.ad_at) {
+    lines.push(el('div', { class: 'k' }, `📣 DARI IKLAN ${(c.ad_app || 'Meta').toUpperCase()} · ${fmtDT(c.ad_at)}`));
+    lines.push(el('div', { class: 'n' }, m ? [m.campaign, m.adset, m.ad_name].filter(Boolean).join(' › ') : adName(c)));
+    const txt = m?.title || m?.body || c.ad_title || c.ad_body;
+    if (txt) lines.push(el('div', { class: 'sub' }, txt.length > 140 ? txt.slice(0, 140) + '…' : txt));
+  } else {
+    box.classList.add('guess');
+    lines.push(el('div', { class: 'k' }, `≈ PERKIRAAN CAMPAIGN (dari ${c.campaign_guess_via || 'teks chat'})`));
+    lines.push(el('div', { class: 'n' }, c.campaign_guess));
+  }
+  if (ai?.promo) lines.push(el('div', { class: 'p' }, `Promo resmi: ${promoText(ai.promo)}${ai.promo.terms ? ' · ' + ai.promo.terms : ''}`));
+  else if (c.ad_at && c.ad_id) lines.push(el('div', { class: 'sub' }, `ID iklan ${c.ad_id} belum dipasangkan ke katalog promo.`));
+  if (ai?.mismatch) lines.push(el('div', { class: 'w' }, `⚠ ${ai.mismatch}`));
+  const pic = thumb ? el('img', { src: thumb, alt: '' }) : el('div', { style: 'font-size:28px' }, '📣');
+  if (thumb) pic.onerror = () => pic.replaceWith(el('div', { style: 'font-size:28px' }, '📣'));
+  box.append(pic, el('div', { style: 'min-width:0' }, ...lines));
+  box.classList.remove('hidden');
+}
+async function renderMetaAds(r) {
+  if (!can('manage_settings') || !$('maCard')) return;
+  r = r || await api('/api/meta-ads');
+  $('maStat').textContent = r.source === 'none' ? 'Belum ada token' : `Token ${r.source === 'env' ? 'dari .env' : 'tersimpan'} ••••${r.last4} · ${r.stats.ads} iklan dikenal`;
+  ['maToken', 'maSave', 'maClear'].forEach((id) => { $(id).disabled = r.source === 'env'; });
+  if (r.source === 'env') $('maMsg').textContent = 'Token diatur lewat META_ADS_TOKEN di .env server; ubah di sana.';
+  const list = $('maList'); list.innerHTML = '';
+  if (r.unresolved) list.append(el('div', { class: 'stat' }, `${r.unresolved} ID iklan di chat belum punya data Meta. Tekan "Segarkan data iklan".`));
+  if (r.lastError) list.append(el('div', { class: 'stat', style: 'color:#9a4b00' }, `Penolakan terakhir (${fmtDT(r.lastError.fetched_at)}): ${r.lastError.error}`));
+  const pic = (src) => { if (!src) return el('div', {}, '📣'); const i = el('img', { src, alt: '' }); i.onerror = () => i.replaceWith(el('div', {}, '📣')); return i; };
+  r.recent.forEach((a) => list.append(el('div', { class: 'ma-row' }, pic(a.thumb),
+    el('div', {}, el('b', {}, [a.campaign, a.adset, a.ad_name].filter(Boolean).join(' › ') || `Iklan ${a.ad_id}`), el('div', { class: 'stat' }, `ID ${a.ad_id}${a.status ? ' · ' + a.status : ''}${a.error ? ' · gagal: ' + a.error : ''}`)),
+    el('span', { class: 'stat' }, `${a.chats} chat`))));
+}
 // ----- Balasan otomatis WhatsApp Business / Meta -----
 let arItems = [];
 function arRow(it, i) {
@@ -2089,6 +2161,29 @@ $('arSave').onclick = async () => {
     toast(r.reclassified.messages ? `Disimpan. ${r.reclassified.messages} pesan lama di ${r.reclassified.contacts} chat ditandai balasan otomatis.` : 'Daftar balasan otomatis disimpan');
     renderAutoReplies();
   } catch (e) { alert(e.message); }
+};
+
+$('adStrip').onclick = () => $('detailBtn').click();
+const maMsg = (t, bad) => { $('maMsg').textContent = t; $('maMsg').style.color = bad ? '#9a4b00' : ''; };
+$('maSave').onclick = async () => {
+  const t = $('maToken').value.trim(); if (!t) return maMsg('Tempel token dulu.', true);
+  try { const r = await api('/api/meta-ads', { method: 'PUT', body: { token: t } }); $('maToken').value = ''; maMsg('Token disimpan. Tekan Tes koneksi.'); renderMetaAds(r); } catch (e) { maMsg(e.message, true); }
+};
+$('maClear').onclick = async () => {
+  if (!confirm('Hapus token Meta Ads? Data iklan yang sudah tersimpan tetap ada.')) return;
+  try { renderMetaAds(await api('/api/meta-ads', { method: 'PUT', body: { token: '' } })); maMsg('Token dihapus.'); } catch (e) { maMsg(e.message, true); }
+};
+$('maTest').onclick = async () => {
+  maMsg('Menghubungi Meta…');
+  try {
+    const r = await api('/api/meta-ads/test', { method: 'POST', body: {} });
+    maMsg(`✓ Tersambung sebagai ${r.me.name || r.me.id}.` + (r.ad ? (r.ad.error ? ` Iklan ${r.ad.ad_id}: ${r.ad.error}` : ` Contoh: ${[r.ad.campaign, r.ad.ad_name].filter(Boolean).join(' › ')}`) : ' Belum ada chat dari iklan untuk dicoba.'), !!r.ad?.error);
+    renderMetaAds();
+  } catch (e) { maMsg(e.message, true); }
+};
+$('maRefresh').onclick = async () => {
+  maMsg('Mengambil data iklan…');
+  try { const r = await api('/api/meta-ads/refresh', { method: 'POST', body: {} }); maMsg(`${r.ok} iklan diperbarui${r.fail ? `, ${r.fail} gagal` : ''}.`, !!r.fail); renderMetaAds(r); } catch (e) { maMsg(e.message, true); }
 };
 </script>
 </body>

@@ -89,7 +89,7 @@ Pelanggan yang chat dari iklan **Click-to-WhatsApp** (Instagram/Facebook) atau i
 - kotak **Datang dari iklan** di Profil pelanggan; sumber otomatis "Meta Ads" (sumber yang diisi CS tidak ditimpa),
 - Excel: kolom *Iklan asal* & *Link iklan*, rekap *Per iklan asal*; bisa dicari dengan ID iklan.
 
-Opsional: isi `META_ADS_TOKEN` (izin `ads_read`) di `.env.local` / `.env` agar nama **campaign** ikut tampil.
+Opsional: isi token Meta Ads (izin `ads_read`) di **Pengaturan › Meta Ads** atau `META_ADS_TOKEN` di `.env.local` / `.env`, agar nama **campaign › ad set › iklan** dan gambar iklannya tampil di strip atas chat. Tanpa token pun, promo resmi tetap tampil bila ID iklan sudah dipasangkan di katalog bot.
 
 Kalau kartu iklan tidak muncul untuk chat dari iklan: admin buka Detail chat tersebut › **Data diagnosa pesan (admin)**, lalu kirim file JSON-nya ke developer untuk dicek formatnya.
 

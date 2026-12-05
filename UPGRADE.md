@@ -106,8 +106,8 @@ Skrip menyalin database yang sedang jalan (VACUUM INTO, konsisten walau WAL akti
 
 1. Umumkan ke CS: 5 menit tidak bisa kirim chat. Pesan yang masuk selama itu tetap ditampung WAHA dan masuk setelah aplikasi hidup.
 2. `bash upgrade-mac.sh` (membuat backup `backups/inbox-sebelum-upgrade-*.db`).
-3. Saat start, aplikasi otomatis membuat backup kedua di volume data (`/data/backups/sebelum-migrasi-*.db`), mengecek integritasnya, lalu menjalankan migrasi. Log: `docker compose logs app | grep Migrasi` → baris `Migrasi 2026.12.03-1` s.d. `-4` (yang belum pernah jalan saja).
-4. `curl -s localhost:8080/api/health` → `"version":"3.5.1"`.
+3. Saat start, aplikasi otomatis membuat backup kedua di volume data (`/data/backups/sebelum-migrasi-*.db`), mengecek integritasnya, lalu menjalankan migrasi. Log: `docker compose logs app | grep Migrasi` → baris `Migrasi 2026.12.03-1` s.d. `2026.12.05-1` (yang belum pernah jalan saja).
+4. `curl -s localhost:8080/api/health` → `"version":"3.5.2"`.
 
 ### Tahap 2 — Cek (bot masih mati)
 
@@ -158,6 +158,16 @@ bash upgrade-mac.sh               # build ulang dengan data yang sama
 ```
 
 Database tetap bisa dipakai versi lama (kolom baru diabaikan). Untuk kembali persis ke data sebelum upgrade, pulihkan file `backups/inbox-sebelum-upgrade-*.db` (minta bantuan DevOps). Setelah masalah beres: `git checkout main -- .` lalu upgrade lagi.
+
+## Ringkasan perubahan v3.5.2
+
+| Perubahan | Catatan |
+| --- | --- |
+| **Strip "Dari iklan"** di atas setiap chat dari iklan (web & APK) | Nama campaign › ad set › iklan, gambar & teks iklan, **promo resmi** dari katalog (harga, syarat), peringatan bila harga di iklan beda dengan katalog |
+| Promo resmi tampil walau tanpa token Meta | Dicocokkan lewat **ID iklan** di katalog bot, atau lewat campaign perkiraan |
+| Pengaturan › **Meta Ads** | Token `ads_read` diisi di layar (terenkripsi) atau `META_ADS_TOKEN` di .env; tombol Tes koneksi, Segarkan data iklan, daftar iklan yang dikenal & alasan penolakan Meta |
+| Data iklan Meta di-cache per ID iklan | Tabel `meta_ads` (tanpa data pasien), disegarkan paling cepat 24 jam; gambar iklan disimpan lokal |
+| Migrasi `2026.12.05-1` | Tabel `meta_ads` baru; tidak mengubah data lama |
 
 ## Ringkasan perubahan v3.5.1
 

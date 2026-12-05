@@ -211,6 +211,17 @@ export const MIGRATIONS = [
       addColumn(db, 'contacts', 'campaign_guess_via', 'TEXT'); // asal perkiraan: balasan otomatis / pesan pertama
     },
   },
+  {
+    version: '2026.12.05-1',
+    name: 'Cache data iklan dari Meta Marketing API',
+    up(db) {
+      // Satu baris per ID iklan: nama campaign/ad set/iklan dan materi iklan (judul, teks, gambar kecil).
+      // Tidak berisi data pasien. Diisi saat chat dari iklan masuk, bila token Meta Ads tersedia.
+      db.exec(`CREATE TABLE IF NOT EXISTS meta_ads (
+        ad_id TEXT PRIMARY KEY, campaign TEXT, adset TEXT, ad_name TEXT, title TEXT, body TEXT,
+        thumb TEXT, status TEXT, fetched_at INTEGER, error TEXT)`);
+    },
+  },
 ];
 
 // Setiap start: lengkapi kolom v3.5 untuk baris yang ditulis versi lama (mis. setelah rollback lalu

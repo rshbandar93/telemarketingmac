@@ -784,21 +784,86 @@ function applyAd(chatId, ad, ts) {
   if (ad.id) resolveAdCampaign(chatId, ad.id).catch(() => {});
   return { kind: 'ad', app: ad.app, title: ad.title, body: ad.body, url: ad.url, id: ad.id, thumb, greeting: ad.greeting };
 }
-// Nama campaign/iklan dari Meta Marketing API (butuh META_ADS_TOKEN dengan izin ads_read).
-const META_ADS_TOKEN = process.env.META_ADS_TOKEN || '';
-const adNameCache = new Map();
-async function resolveAdCampaign(chatId, adId) {
-  if (!META_ADS_TOKEN || !/^\d{6,}$/.test(adId)) return;
-  let name = adNameCache.get(adId);
-  if (name === undefined) {
-    const r = await fetch(`https://graph.facebook.com/v23.0/${adId}?fields=name,campaign{name}&access_token=${encodeURIComponent(META_ADS_TOKEN)}`, { signal: AbortSignal.timeout(8000) });
-    const j = await r.json().catch(() => ({}));
-    name = j.campaign?.name ? `${j.campaign.name}${j.name ? ' › ' + j.name : ''}` : j.name || null;
-    adNameCache.set(adId, name);
+// ----------------------------------------------------------------------
+// Data iklan dari Meta Marketing API (token dengan izin ads_read)
+// ----------------------------------------------------------------------
+// Token: env META_ADS_TOKEN (menang) atau diisi admin di Pengaturan (terenkripsi APP_SECRET).
+// Hasil disimpan per ID iklan di tabel meta_ads (bukan data pasien) dan disegarkan paling cepat 24 jam sekali.
+const META_GRAPH_URL = (process.env.META_GRAPH_URL || 'https://graph.facebook.com/v23.0').replace(/\/$/, '');
+const metaAdsToken = () => process.env.META_ADS_TOKEN || secretBox.open(rawSettings().meta_ads_token || '') || '';
+const metaAdsSource = () => (process.env.META_ADS_TOKEN ? 'env' : rawSettings().meta_ads_token ? 'setting' : 'none');
+const metaInflight = new Map();
+async function graphGet(pathAndQuery) {
+  const token = metaAdsToken();
+  const sep = pathAndQuery.includes('?') ? '&' : '?';
+  const r = await fetch(`${META_GRAPH_URL}/${pathAndQuery}${sep}access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(10000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error?.message ? `${j.error.message}${j.error.code ? ` (kode ${j.error.code})` : ''}` : `HTTP ${r.status}`);
+  return j;
+}
+async function saveRemoteThumb(url) {
+  if (!url || !/^https?:\/\//.test(url)) return null;
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    return saveAdThumb({ thumbB64: buf.toString('base64') });
+  } catch { return null; }
+}
+// Tulis nama "Campaign › Iklan" (dan gambar bila belum ada) ke semua chat dengan ID iklan itu.
+function applyMetaRow(row) {
+  if (!row || row.error) return;
+  const name = row.campaign ? `${row.campaign}${row.ad_name ? ' › ' + row.ad_name : ''}` : row.ad_name;
+  if (!name && !row.thumb) return;
+  const r = db.prepare(`UPDATE contacts SET ad_campaign = COALESCE(?, ad_campaign), ad_thumb = COALESCE(ad_thumb, ?)
+      WHERE ad_id = ? AND (ad_campaign IS NOT ? OR (ad_thumb IS NULL AND ? IS NOT NULL))`)
+    .run(name ? name.slice(0, 200) : null, row.thumb, String(row.ad_id), name ? name.slice(0, 200) : null, row.thumb);
+  if (r.changes) broadcast({ type: 'chat' });
+}
+async function fetchMetaAd(adId, { force = false } = {}) {
+  if (!metaAdsToken() || !/^\d{6,}$/.test(String(adId))) return null;
+  const cur = db.prepare('SELECT * FROM meta_ads WHERE ad_id = ?').get(String(adId));
+  if (cur && !force && now() - (cur.fetched_at || 0) < 24 * 3600000) { applyMetaRow(cur); return cur; }
+  if (metaInflight.has(adId)) return metaInflight.get(adId);
+  const job = (async () => {
+    let row;
+    try {
+      const j = await graphGet(`${adId}?fields=name,effective_status,campaign{name},adset{name},creative{title,body,thumbnail_url,image_url}`);
+      const cr = j.creative || {};
+      const thumb = (await saveRemoteThumb(cr.thumbnail_url || cr.image_url)) || cur?.thumb || null;
+      row = { ad_id: String(adId), campaign: j.campaign?.name || null, adset: j.adset?.name || null, ad_name: j.name || null,
+        title: cr.title || null, body: cr.body || null, thumb, status: j.effective_status || null, fetched_at: now(), error: null };
+    } catch (e) {
+      row = { ...(cur || { ad_id: String(adId) }), fetched_at: now(), error: String(e.message || e).slice(0, 300) };
+    }
+    db.prepare(`INSERT INTO meta_ads (ad_id, campaign, adset, ad_name, title, body, thumb, status, fetched_at, error)
+        VALUES (@ad_id, @campaign, @adset, @ad_name, @title, @body, @thumb, @status, @fetched_at, @error)
+        ON CONFLICT(ad_id) DO UPDATE SET campaign = excluded.campaign, adset = excluded.adset, ad_name = excluded.ad_name, title = excluded.title,
+          body = excluded.body, thumb = excluded.thumb, status = excluded.status, fetched_at = excluded.fetched_at, error = excluded.error`)
+      .run({ campaign: null, adset: null, ad_name: null, title: null, body: null, thumb: null, status: null, ...row });
+    applyMetaRow(row);
+    return row;
+  })().finally(() => metaInflight.delete(adId));
+  metaInflight.set(adId, job);
+  return job;
+}
+const resolveAdCampaign = (chatId, adId) => fetchMetaAd(adId);
+// Ringkasan "iklan yang ditanyakan" untuk agent: data Meta (bila ada token), promo resmi dari katalog
+// (cocok lewat ID iklan, atau nama campaign perkiraan), dan peringatan beda harga.
+function adInfoFor(c) {
+  if (!c) return null;
+  const meta = c.ad_id ? db.prepare('SELECT campaign, adset, ad_name, title, body, thumb, status, fetched_at, error FROM meta_ads WHERE ad_id = ?').get(String(c.ad_id)) || null : null;
+  let item = c.ad_id ? bot.adItem(c) : null;
+  let via = item ? 'ID iklan' : null;
+  if (!item && c.campaign_guess) {
+    item = bot.catalog().find((it) => normText(it.name) === normText(c.campaign_guess)) || null;
+    if (item) via = 'perkiraan campaign';
   }
-  if (!name) return;
-  db.prepare('UPDATE contacts SET ad_campaign = ? WHERE chat_id = ? AND ad_id = ?').run(name.slice(0, 200), chatId, adId);
-  broadcast({ type: 'chat', chatId });
+  const promo = item ? { name: item.name, price: item.price || null, price_note: item.price_note || null, package: item.package || null,
+    terms: item.terms || null, branch: item.branch_name || null, via } : null;
+  const mismatch = c.ad_check || (item && via === 'ID iklan' ? bot.adMismatch(c, item) : null);
+  if (!meta && !promo && !mismatch) return null;
+  return { meta: meta && !meta.error ? meta : null, metaError: meta?.error || null, promo, mismatch };
 }
 // Nama iklan untuk laporan: campaign (jika ada token Meta Ads) › judul › link › ID.
 const adLabel = (c) => c.ad_campaign || c.ad_title || (c.ad_body ? c.ad_body.slice(0, 60) : null) || (c.ad_url ? c.ad_url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60) : null) || (c.ad_id ? `Iklan ${c.ad_id}` : c.ad_at ? `Iklan ${c.ad_app || 'Meta'}` : null);
@@ -1463,6 +1528,7 @@ app.get('/api/chats/:id', need('view_chats'), (req, res) => {
   contact.label_ids = q.labelIds.all(c.chat_id).map((r) => r.label_id);
   const reminders = db.prepare('SELECT * FROM reminders WHERE chat_id = ? ORDER BY due_at DESC LIMIT 50').all(c.chat_id)
     .map((r) => ({ ...r, template: r.template_key ? renderTemplate(getSettings()[r.template_key], c) : null }));
+  contact.ad_info = adInfoFor(contact);
   res.json({ contact, messages: q.messages.all(c.chat_id), reminders, serverNow: now() });
 });
 
@@ -1828,6 +1894,44 @@ function botView() {
     handoffs7d: db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'bot_handoff' AND ts > ?").get(now() - 7 * 86400000).n,
   };
 }
+// Meta Ads: token, status, uji, segarkan
+function metaAdsView() {
+  const src = metaAdsSource();
+  const stats = db.prepare('SELECT COUNT(*) AS ads, SUM(error IS NOT NULL) AS errors, MAX(fetched_at) AS last FROM meta_ads').get();
+  const lastErr = db.prepare('SELECT ad_id, error, fetched_at FROM meta_ads WHERE error IS NOT NULL ORDER BY fetched_at DESC LIMIT 1').get() || null;
+  const recent = db.prepare(`SELECT m.ad_id, m.campaign, m.adset, m.ad_name, m.status, m.thumb, m.error,
+      (SELECT COUNT(*) FROM contacts c WHERE c.ad_id = m.ad_id) AS chats FROM meta_ads m ORDER BY m.fetched_at DESC LIMIT 20`).all();
+  const unresolved = db.prepare(`SELECT COUNT(DISTINCT ad_id) AS n FROM contacts WHERE ad_id IS NOT NULL AND ad_id NOT IN (SELECT ad_id FROM meta_ads WHERE error IS NULL)`).get().n;
+  return { source: src, last4: src === 'env' ? (process.env.META_ADS_TOKEN || '').slice(-4) : secretBox.last4(rawSettings().meta_ads_token || ''),
+    stats: { ads: stats.ads || 0, errors: stats.errors || 0, last: stats.last || null }, lastError: lastErr, unresolved, recent };
+}
+app.get('/api/meta-ads', need('manage_settings'), (req, res) => res.json(metaAdsView()));
+app.put('/api/meta-ads', need('manage_settings'), (req, res) => {
+  const t = String(req.body?.token ?? '').trim();
+  if (t && !/^[A-Za-z0-9_\-|.]{20,600}$/.test(t)) return res.status(400).json({ error: 'Format token tidak dikenali' });
+  setSetting('meta_ads_token', t ? secretBox.seal(t) : '');
+  audit(req.user, 'meta_ads_token', null, t ? 'Token Meta Ads diganti' : 'Token Meta Ads dihapus');
+  res.json(metaAdsView());
+});
+app.post('/api/meta-ads/test', need('manage_settings'), async (req, res) => {
+  if (!metaAdsToken()) return res.status(400).json({ error: 'Token Meta Ads belum diisi' });
+  try {
+    const me = await graphGet('me?fields=id,name');
+    let ad = null;
+    const adId = String(req.body?.adId || '').trim() || db.prepare('SELECT ad_id FROM contacts WHERE ad_id IS NOT NULL ORDER BY ad_at DESC LIMIT 1').get()?.ad_id;
+    if (adId) ad = await fetchMetaAd(adId, { force: true });
+    res.json({ ok: true, me: { id: me.id, name: me.name }, ad });
+  } catch (e) { res.status(502).json({ error: `Ditolak Meta: ${e.message}` }); }
+});
+app.post('/api/meta-ads/refresh', need('manage_settings'), async (req, res) => {
+  if (!metaAdsToken()) return res.status(400).json({ error: 'Token Meta Ads belum diisi' });
+  const ids = db.prepare('SELECT DISTINCT ad_id FROM contacts WHERE ad_id IS NOT NULL AND ad_at > ? ORDER BY ad_at DESC LIMIT 100').all(now() - 90 * 86400000).map((r) => r.ad_id);
+  let ok = 0, fail = 0;
+  for (const id of ids) { const r = await fetchMetaAd(id, { force: true }); if (r && !r.error) ok++; else fail++; }
+  audit(req.user, 'meta_ads_refresh', null, `${ok} iklan diperbarui, ${fail} gagal`);
+  res.json({ ok, fail, ...metaAdsView() });
+});
+
 // Balasan otomatis WhatsApp Business / Meta
 app.get('/api/auto-replies', need('manage_settings'), (req, res) => {
   const stats = db.prepare("SELECT COUNT(*) AS n, COUNT(DISTINCT chat_id) AS chats FROM messages WHERE source = 'auto' AND ts > ?").get(now() - 30 * 86400000);
@@ -2314,7 +2418,7 @@ const AUDIT_TYPES = {
   reminder_reschedule: 'Menjadwalkan ulang reminder', reminder_cancel: 'Membatalkan reminder', export: 'Mengunduh laporan',
   user_create: 'Menambah pengguna', user_update: 'Mengubah pengguna', user_delete: 'Menghapus pengguna',
   device_register: 'Mendaftarkan HP Android', device_logout: 'Keluar dari HP Android',
-  call: 'Menelepon pelanggan', bot_handoff: 'Bot mengalihkan ke CS', bot_stop: 'Bot berhenti (staf mengambil alih)', bot_booking_request: 'Bot mencatat permintaan booking', auto_replies: 'Mengubah daftar balasan otomatis', campaign_guess: 'Perkiraan campaign',
+  call: 'Menelepon pelanggan', bot_handoff: 'Bot mengalihkan ke CS', bot_stop: 'Bot berhenti (staf mengambil alih)', bot_booking_request: 'Bot mencatat permintaan booking', auto_replies: 'Mengubah daftar balasan otomatis', meta_ads_token: 'Token Meta Ads', meta_ads_refresh: 'Menyegarkan data iklan Meta', campaign_guess: 'Perkiraan campaign',
   booking_confirmed: 'Booking terkonfirmasi', ad_mismatch: 'Harga iklan tidak cocok dengan katalog', bot_ai_error: 'AI bot gagal', bot_ai_rejected: 'Jawaban AI ditolak validasi',
   bot_settings: 'Mengubah pengaturan bot', bot_catalog: 'Mengubah katalog bot', bot_faq: 'Mengubah FAQ bot', branch_info: 'Mengubah info cabang',
   export_chats: 'Mengunduh riwayat obrolan', wa_resync: 'Sinkron ulang pesan WhatsApp', ad_click: 'Masuk dari iklan', auto_assign: 'Dibagikan otomatis ke CS', duty: 'Mengubah status siap', assign_settings: 'Mengubah pembagian otomatis',
