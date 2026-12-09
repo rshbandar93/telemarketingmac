@@ -25,6 +25,13 @@ http.createServer((req, res) => {
     if (/lambat/i.test(last)) await new Promise((r) => setTimeout(r, 2500));
     if (/error/i.test(last)) { res.writeHead(500); return res.end('{}'); }
     const out = JSON.stringify(decide(last));
+    if (url === '/v1/chat/completions') {
+      const m = String(data.model || '');
+      const bad = (msg) => { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: msg } })); };
+      if (!/^gpt-(3|4)/.test(m) && 'max_tokens' in data) return bad("Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.");
+      if (m === 'gpt-noreason' && 'reasoning_effort' in data) return bad("Unrecognized request argument supplied: reasoning_effort");
+      if (m === 'gpt-hilang') { res.statusCode = 404; return res.end(JSON.stringify({ error: { message: 'The model `gpt-hilang` does not exist or you do not have access to it.' } })); }
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     if (url === '/v1/chat/completions') return res.end(JSON.stringify({ choices: [{ message: { content: out } }] }));
     if (url === '/v1/messages') return res.end(JSON.stringify({ content: [{ type: 'text', text: out }] }));

@@ -21,7 +21,7 @@ export const BOT_DEFAULTS = {
   // Jam operasional per hari (0 = Minggu ... 6 = Sabtu), "HH:MM-HH:MM", kosong = tutup.
   bot_hours: JSON.stringify({ 0: '', 1: '09:00-21:00', 2: '09:00-21:00', 3: '09:00-21:00', 4: '09:00-21:00', 5: '09:00-21:00', 6: '09:00-18:00' }),
   bot_ai_provider: 'none',            // none | openai | anthropic
-  bot_ai_model_openai: 'gpt-4.1-mini',
+  bot_ai_model_openai: 'gpt-6-luna',
   bot_ai_model_anthropic: 'claude-haiku-5-5',
   bot_debounce_sec: '6',
   bot_max_msgs: '12',
@@ -335,14 +335,28 @@ export function createBot(deps) {
     const fq = faqs().map((f) => `- T: ${f.question} | J: ${f.answer}`);
     return `KATALOG LAYANAN/PROMO:\n${items.join('\n') || '-'}\n\nCABANG:\n${bs.join('\n') || '-'}\n\nFAQ:\n${fq.join('\n') || '-'}\n\nJAM OPERASIONAL:\n${hoursText()}`;
   }
+  const openaiErr = (t) => { try { return JSON.parse(t).error?.message?.slice(0, 200) || 'ditolak'; } catch { return String(t || 'ditolak').slice(0, 200); } };
   async function callAI(cfg, system, msgs) {
     const ctl = AbortSignal.timeout(Number(process.env.BOT_AI_TIMEOUT_MS || 20000));
     if (cfg.provider === 'openai') {
       const base = process.env.OPENAI_BASE_URL || 'https://api.openai.com';
-      const r = await fetchFn(`${base}/v1/chat/completions`, { method: 'POST', signal: ctl,
-        headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: cfg.model, temperature: 0.2, max_tokens: 500, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, ...msgs] }) });
-      if (!r.ok) throw new Error(`OpenAI ${r.status}`);
+      // Model lama (gpt-4.x/3.5) memakai max_tokens + temperature; model baru (GPT-5 ke atas, penalaran)
+      // memakai max_completion_tokens dan menolak temperature selain bawaan. Bila server menolak
+      // parameter opsional, coba sekali lagi tanpa parameter itu.
+      const legacy = /^gpt-(3|4)/i.test(cfg.model);
+      const body = { model: cfg.model, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, ...msgs],
+        ...(legacy ? { temperature: 0.2, max_tokens: 500 } : { max_completion_tokens: 2000, reasoning_effort: 'low' }) };
+      const post = (b) => fetchFn(`${base}/v1/chat/completions`, { method: 'POST', signal: ctl,
+        headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+      let r = await post(body);
+      if (r.status === 400) {
+        const t = await r.text();
+        const optional = ['reasoning_effort', 'temperature'].filter((k) => k in body && t.includes(k));
+        if (!optional.length) throw new Error(`OpenAI 400: ${openaiErr(t)}`);
+        for (const k of optional) delete body[k];
+        r = await post(body);
+      }
+      if (!r.ok) throw new Error(`OpenAI ${r.status}: ${openaiErr(await r.text().catch(() => ''))}`);
       const j = await r.json();
       return j.choices?.[0]?.message?.content || '';
     }

@@ -32,7 +32,7 @@ Yang **selalu diputuskan aplikasi, bukan AI**: harga (harus ada di katalog), sta
 
 - Disimpan terenkripsi di server (AES-256-GCM dengan `APP_SECRET`), tidak pernah dikirim ke browser; layar hanya menampilkan 4 karakter terakhir.
 - Alternatif: isi di `.env.local` sebagai `OPENAI_API_KEY=` atau `ANTHROPIC_API_KEY=`, lalu upgrade/restart. Nilai di `.env.local` mengalahkan yang diisi di layar.
-- Nama model bisa diubah di layar (bawaan `gpt-4.1-mini` / `claude-haiku-5-5`); pastikan model tersedia di akun API Anda.
+- Nama model bisa diubah di layar (bawaan `gpt-6-luna` / `claude-haiku-5-5`); pastikan model tersedia di akun API Anda. Model OpenAI lama (gpt-4.x) maupun baru (GPT-5 ke atas) didukung; parameter permintaan disesuaikan otomatis. `gpt-4.1-mini` dihentikan OpenAI pada 14 Januari 2027.
 
 ### Data yang dikirim ke AI
 
