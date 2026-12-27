@@ -23,6 +23,7 @@ async function fireHook(payload) {
 }
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==', 'base64');
+let sessionGets = 0, sessionDelayMs = 0, sessionFailEvery = 0;
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
 
 http.createServer((req, res) => {
@@ -34,6 +35,13 @@ http.createServer((req, res) => {
     const data = body ? JSON.parse(body) : {};
     let m;
     const me = { id: '6281200000000@c.us', pushName: 'Klinik Tiruan' };
+    if (url === '/mock/session-stats') return json(res, 200, { sessionGets });
+    if (url === '/mock/session-delay') { sessionDelayMs = Number(data.ms || 0); sessionFailEvery = Number(data.failEvery || 0); return json(res, 200, { ok: true }); }
+    if (url === '/api/sessions/default') {
+      sessionGets++;
+      if (sessionFailEvery && sessionGets % sessionFailEvery === 0) { req.socket.destroy(); return; }
+      if (sessionDelayMs) await new Promise((r) => setTimeout(r, sessionDelayMs));
+    }
     if (url === '/api/sessions/default') return json(res, 200, { name: 'default', status, me: status === 'WORKING' ? me : null });
     if (url === '/api/sessions/default/start' || url === '/api/sessions') {
       if (status !== 'STOPPED' && url.endsWith('/start')) return json(res, 422, { error: 'already started' });

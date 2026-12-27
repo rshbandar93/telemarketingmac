@@ -107,7 +107,7 @@ Skrip menyalin database yang sedang jalan (VACUUM INTO, konsisten walau WAL akti
 1. Umumkan ke CS: 5 menit tidak bisa kirim chat. Pesan yang masuk selama itu tetap ditampung WAHA dan masuk setelah aplikasi hidup.
 2. `bash upgrade-mac.sh` (membuat backup `backups/inbox-sebelum-upgrade-*.db`).
 3. Saat start, aplikasi otomatis membuat backup kedua di volume data (`/data/backups/sebelum-migrasi-*.db`), mengecek integritasnya, lalu menjalankan migrasi. Log: `docker compose logs app | grep Migrasi` → baris `Migrasi 2026.12.03-1` s.d. `2026.12.05-1` (yang belum pernah jalan saja).
-4. `curl -s localhost:8080/api/health` → `"version":"3.5.2"`.
+4. `curl -s localhost:8080/api/health` → `"version":"3.5.4"`.
 
 ### Tahap 2 — Cek (bot masih mati)
 
@@ -158,6 +158,15 @@ bash upgrade-mac.sh               # build ulang dengan data yang sama
 ```
 
 Database tetap bisa dipakai versi lama (kolom baru diabaikan). Untuk kembali persis ke data sebelum upgrade, pulihkan file `backups/inbox-sebelum-upgrade-*.db` (minta bantuan DevOps). Setelah masalah beres: `git checkout main -- .` lalu upgrade lagi.
+
+## Ringkasan perubahan v3.5.4
+
+| Perubahan | Catatan |
+| --- | --- |
+| **Perbaikan:** indikator WhatsApp tidak lagi berkedip hijau/merah ("WA terhubung" ↔ "Server WhatsApp (WAHA) mati") | Sejak v3.4.1 setiap pengecekan status memicu event ke semua browser/APK, dan setiap event memicu pengecekan lagi. Putaran ini membanjiri WAHA (ratusan permintaan per detik per layar) sampai sebagian gagal. Sekarang event hanya dikirim saat status benar-benar berubah |
+| Status WA dibagi satu pengecekan (cache 3 detik) | Semua layar memakai hasil yang sama; satu-dua kali gagal tidak langsung dianggap mati |
+| Gangguan jaringan perangkat ditampilkan terpisah | "Tidak tersambung ke server" (internet HP/laptop), bukan "WAHA mati" |
+| Tanpa migrasi database | Cukup `bash upgrade-mac.sh` / `bash deploy-from-mac.sh` |
 
 ## Ringkasan perubahan v3.5.2
 

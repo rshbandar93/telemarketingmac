@@ -1928,11 +1928,26 @@ $('quickSel').addEventListener('change', () => {});
 $('quickSel').insertAdjacentElement('afterend', el('button', { type: 'button', class: 'small', onclick: () => { $('qrModal').classList.remove('hidden'); loadQuick(); } }, 'Kelola template'));
 
 // ---------- Koneksi WA ----------
-const WA_LABEL = { WORKING: 'WA terhubung', SCAN_QR_CODE: 'Menunggu scan QR', STARTING: 'Menyambung…', STOPPED: 'WA berhenti', FAILED: 'WA gagal tersambung', NOT_CREATED: 'WA belum dimulai', WAHA_OFFLINE: 'Server WhatsApp (WAHA) mati' };
+const WA_LABEL = { WORKING: 'WA terhubung', SCAN_QR_CODE: 'Menunggu scan QR', STARTING: 'Menyambung…', STOPPED: 'WA berhenti', FAILED: 'WA gagal tersambung', NOT_CREATED: 'WA belum dimulai', WAHA_OFFLINE: 'Server WhatsApp (WAHA) mati', APP_OFFLINE: 'Tidak tersambung ke server' };
 let qrTimer = null;
 const waNum = (me) => (me?.id ? '+' + String(me.id).split('@')[0] + (me.pushName ? ` · ${me.pushName}` : '') : '');
+// Pengecekan status dijarangkan: paling cepat sekali per 3 detik, apa pun pemicunya.
+// Satu kali gagal menghubungi server (jaringan HP/Wi-Fi putus sebentar) tidak langsung mengubah
+// indikator: dicoba lagi 5 detik kemudian, baru dianggap putus setelah gagal 2 kali berturut-turut.
+let waLastRefresh = 0, waRefreshTimer = null, waFailStreak = 0;
+function scheduleWaRefresh(delay = 0) {
+  const wait = Math.max(delay, 3000 - (Date.now() - waLastRefresh));
+  clearTimeout(waRefreshTimer); waRefreshTimer = setTimeout(refreshWa, wait);
+}
 async function refreshWa() {
-  const { status, me } = await api('/api/wa/status').catch(() => ({ status: 'WAHA_OFFLINE' }));
+  clearTimeout(waRefreshTimer); waLastRefresh = Date.now();
+  let res = await api('/api/wa/status').catch(() => null);
+  if (!res) {
+    waFailStreak++;
+    if (waFailStreak < 2 && state.wa) { scheduleWaRefresh(5000); return; }
+    res = { status: 'APP_OFFLINE' };
+  } else waFailStreak = 0;
+  const { status, me } = res;
   state.wa = { status, me };
   const cls = 'dot ' + (status === 'WORKING' ? 'ok' : status === 'STARTING' || status === 'SCAN_QR_CODE' ? 'wait' : 'bad');
   $('waText').textContent = WA_LABEL[status] || status; $('waDot').className = cls; $('waDotM').className = cls;
@@ -2073,7 +2088,7 @@ function listen() {
   let t;
   es.onmessage = (e) => {
     const d = JSON.parse(e.data);
-    if (d.type === 'wa') { refreshWa(); if (state.view === 'Settings') renderWaEvents(); return; }
+    if (d.type === 'wa') { scheduleWaRefresh(); if (state.view === 'Settings') renderWaEvents(); return; }
     if (d.type === 'resync') { toast(`${d.inserted} pesan terlewat dimuat dari WhatsApp`); loadChats(); return; }
     if (d.type === 'bot') { if (state.view === 'Settings') renderBot(); return; }
     if (d.type === 'label_sync') { toast(`Sinkron label selesai: ${d.labels} label, ${d.chats} chat${d.failed ? `, ${d.failed} gagal` : ''}`); if (state.view === 'Settings') renderLabels(); return; }

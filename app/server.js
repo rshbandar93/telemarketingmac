@@ -296,9 +296,10 @@ function isPrivateChat(chatId) {
 }
 const resolveAlias = (chatId) => q.alias.get(chatId)?.chat_id || chatId;
 
-async function waha(method, pathname, body, accept = 'application/json') {
+async function waha(method, pathname, body, accept = 'application/json', timeoutMs = 0) {
   return fetch(WAHA_URL + pathname, {
     method,
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     headers: { 'X-Api-Key': WAHA_API_KEY, Accept: accept, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -2558,14 +2559,19 @@ async function blastTick() {
 // Setiap perubahan status dicatat. Kalau WhatsApp terputus tanpa ada yang menekan "Putuskan"
 // di aplikasi (mis. perangkat dikeluarkan dari HP), admin & supervisor langsung diberi tahu.
 const waConn = { status: null, since: null, manualAt: 0, lastAlertAt: 0 };
+const waCache = { at: 0, value: null, inflight: null, fails: 0, lastOk: null, lastOkAt: 0 };
 db.exec(`CREATE TABLE IF NOT EXISTS wa_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, status TEXT, prev TEXT, note TEXT)`);
 const WA_DOWN = new Set(['FAILED', 'SCAN_QR_CODE', 'STOPPED']);
 function onWaStatus(status, me) {
   if (!status) return;
-  broadcast({ type: 'wa', status });
   const prev = waConn.status ?? db.prepare('SELECT status FROM wa_events ORDER BY id DESC LIMIT 1').get()?.status ?? null;
   if (status === prev) return;
   waConn.status = status; waConn.since = now();
+  waCache.at = 0;
+  // Beri tahu browser HANYA saat status berubah. Dulu (v3.4.1–v3.5.3) event dikirim setiap kali status
+  // dicek, padahal browser mengecek ulang setiap menerima event: terjadi putaran tanpa henti yang
+  // membanjiri WAHA sampai sebagian pengecekan gagal dan indikator berkedip "WAHA mati".
+  broadcast({ type: 'wa', status });
   const manual = now() - waConn.manualAt < 90000;
   let note = null;
   if (prev === 'WORKING' && WA_DOWN.has(status)) note = manual ? 'Diputus lewat MAC Inbox' : 'Terputus sendiri (mis. perangkat dikeluarkan dari HP, atau WhatsApp memutus perangkat tertaut)';
@@ -2594,7 +2600,7 @@ function onWaStatus(status, me) {
 // Semua kontrol sesi lewat API WAHA, tanpa restart container.
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waStatus() {
-  const r = await waha('GET', `/api/sessions/${WAHA_SESSION}`);
+  const r = await waha('GET', `/api/sessions/${WAHA_SESSION}`, undefined, 'application/json', 8000);
   if (r.status === 404) return { status: 'NOT_CREATED' };
   const s = await r.json().catch(() => ({}));
   return { status: s.status || 'FAILED', me: s.me || null };
@@ -2618,11 +2624,29 @@ async function waSettle() {
   return s;
 }
 
+// Status WA untuk semua browser/APK: dibagi satu pengecekan ke WAHA (cache 3 detik, satu permintaan
+// sekaligus). Satu-dua kali gagal (WAHA sibuk/lambat) belum dianggap mati: status terakhir dipakai
+// maksimal 20 detik. WAHA_OFFLINE baru dilaporkan setelah gagal berturut-turut.
+function cachedWaStatus(maxAgeMs = 3000) {
+  if (waCache.value && now() - waCache.at < maxAgeMs) return Promise.resolve(waCache.value);
+  if (waCache.inflight) return waCache.inflight;
+  waCache.inflight = (async () => {
+    let v;
+    try {
+      v = await waStatus();
+      waCache.fails = 0; waCache.lastOk = v; waCache.lastOkAt = now();
+      onWaStatus(v.status, v.me); // juga menangkap perubahan yang webhooknya terlewat
+    } catch {
+      waCache.fails++;
+      v = waCache.lastOk && waCache.fails < 3 && now() - waCache.lastOkAt < 20000 ? { ...waCache.lastOk, stale: true } : { status: 'WAHA_OFFLINE' };
+    }
+    waCache.value = v; waCache.at = now();
+    return v;
+  })().finally(() => { waCache.inflight = null; });
+  return waCache.inflight;
+}
 app.get('/api/wa/status', async (req, res) => {
-  let s;
-  try { s = await waStatus(); } catch { s = { status: 'WAHA_OFFLINE' }; }
-  if (s.status !== 'WAHA_OFFLINE') onWaStatus(s.status, s.me); // juga menangkap perubahan yang webhooknya terlewat
-  res.json(s);
+  res.json(await cachedWaStatus());
 });
 app.get('/api/wa/events', need('manage_settings', 'supervise'), (req, res) => {
   res.json(db.prepare('SELECT ts, status, prev, note FROM wa_events ORDER BY id DESC LIMIT 15').all());
@@ -2637,7 +2661,7 @@ app.post('/api/wa/start', need('manage_settings'), async (req, res) => {
     if (s.status !== 'SCAN_QR_CODE' && s.status !== 'WORKING') await waStart();
     s = await waSettle();
     audit(req.user, 'wa_connect', null, s.status);
-    broadcast({ type: 'wa', status: s.status });
+    waCache.at = 0; broadcast({ type: 'wa', status: s.status });
     res.json({ ok: true, ...s });
   } catch { res.status(502).json({ error: 'WAHA tidak bisa dihubungi' }); }
 });
@@ -2652,7 +2676,7 @@ app.post('/api/wa/logout', need('manage_settings'), async (req, res) => {
     if (!['SCAN_QR_CODE', 'STARTING'].includes(s.status)) await waStart();
     s = await waSettle();
     audit(req.user, 'wa_logout', null, before.me?.id ? String(before.me.id).split('@')[0] : null);
-    broadcast({ type: 'wa', status: s.status });
+    waCache.at = 0; broadcast({ type: 'wa', status: s.status });
     res.json({ ok: true, ...s });
   } catch { res.status(502).json({ error: 'WAHA tidak bisa dihubungi' }); }
 });
@@ -2661,7 +2685,7 @@ app.post('/api/wa/restart', need('manage_settings'), async (req, res) => {
     const r = await waha('POST', `/api/sessions/${WAHA_SESSION}/restart`);
     if (!r.ok) await waStart();
     const s = await waSettle();
-    broadcast({ type: 'wa', status: s.status });
+    waCache.at = 0; broadcast({ type: 'wa', status: s.status });
     res.json({ ok: true, ...s });
   } catch { res.status(502).json({ error: 'WAHA tidak bisa dihubungi' }); }
 });
